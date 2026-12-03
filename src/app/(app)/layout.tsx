@@ -19,7 +19,7 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         />
       </div>
       <main className="flex min-w-0 flex-1 flex-col overflow-auto print:block print:overflow-visible">
-        <div className="sticky top-0 z-10 border-b border-slate-200/80 bg-white/80 px-4 py-3 backdrop-blur-md sm:px-6 lg:px-8 print:hidden">
+        <div className="app-chrome-bar sticky top-0 z-10 border-b border-slate-200/80 bg-white/80 px-4 py-3 backdrop-blur-md sm:px-6 lg:px-8 print:hidden">
           <div className="mx-auto flex max-w-7xl items-center justify-between">
             <p className="text-xs font-semibold uppercase tracking-[0.14em] text-slate-400">
               M.E.U.T.
