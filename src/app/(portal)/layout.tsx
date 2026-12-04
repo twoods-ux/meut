@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireCustomerSession } from "@/lib/tenant";
 import { CustomerSidebar } from "@/components/customer-sidebar";
 import { SiteFooter } from "@/components/site-footer";
+import { TrialBanner } from "@/components/trial-banner";
 
 export default async function PortalLayout({
   children,
@@ -44,6 +45,10 @@ export default async function PortalLayout({
           </div>
         </div>
         <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8 print:max-w-none print:px-0 print:py-0">
+          <TrialBanner
+            organizationId={session.organizationId}
+            role={session.role}
+          />
           {children}
         </div>
         <SiteFooter />

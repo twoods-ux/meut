@@ -32,6 +32,13 @@ model Organization {
   /// Customer branding logo as data URL (image/png|jpeg|webp); used on prints
   logoDataUrl       String?
   logoUpdatedAt     DateTime?
+  /// Null = not a trial. Existing customers, Creator, and paid orgs stay null.
+  /// TRIAL while the free period is open, EXPIRED after it ends unpaid, CONVERTED after Stripe billing.
+  trialStatus            String?
+  trialStartedAt         DateTime?
+  trialEndsAt            DateTime?
+  trialReminder10SentAt  DateTime?
+  trialReminder13SentAt  DateTime?
   createdAt         DateTime  @default(now())
   updatedAt         DateTime  @updatedAt
 
@@ -46,6 +53,8 @@ model Organization {
   workOrderEvents        WorkOrderEvent[]
   pmProcedureTemplates   PmProcedureTemplate[]
   pmProcedureDismissals  PmProcedureSeedDismissal[]
+
+  @@index([trialStatus])
 }
 
 /// Maps to tblTechnicians + login (Password/SecurityLevel/IsSupervisor).
@@ -70,6 +79,8 @@ model User {
   phone          String?
   email          String?
   jobTitle       String?
+  /// True only for records seeded by the self-serve trial. Clear sample data deletes these rows.
+  isSample       Boolean  @default(false)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -100,6 +111,8 @@ model Hospital {
   beds           Int?
   active         Boolean  @default(true)
   comments       String?
+  /// True only for records seeded by the self-serve trial.
+  isSample       Boolean  @default(false)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -128,6 +141,8 @@ model Department {
   defaultPmMonth String?
   defaultTech    String?
   active         Boolean  @default(true)
+  /// True only for records seeded by the self-serve trial.
+  isSample       Boolean  @default(false)
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
@@ -180,6 +195,8 @@ model Equipment {
   serviceProvider    String?
   comments           String? // EquipComments
   dateRetired        DateTime?
+  /// True only for records seeded by the self-serve trial.
+  isSample           Boolean   @default(false)
   createdAt          DateTime  @default(now())
   updatedAt          DateTime  @updatedAt
 
@@ -286,6 +303,8 @@ model WorkOrder {
   assignedTechId   String? // TechAssigned1 -> User
   assignedTechCode String? // raw TechID from Access
   closedById       String?
+  /// True only for records seeded by the self-serve trial.
+  isSample         Boolean   @default(false)
   createdAt        DateTime  @default(now())
   updatedAt        DateTime  @updatedAt
 

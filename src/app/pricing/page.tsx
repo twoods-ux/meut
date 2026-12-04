@@ -30,7 +30,7 @@ export default function PricingPage() {
               Log in
             </Link>
             <Link href="/signup" className="btn-primary px-4 py-2">
-              Sign up
+              Start free trial
             </Link>
           </div>
         </div>
@@ -45,8 +45,9 @@ export default function PricingPage() {
             Simple plans for every biomed shop
           </h1>
           <p className="mx-auto mt-3 max-w-2xl text-slate-500">
-            Facility and seat caps match your license tier. Annual billing is
-            10× monthly (two months free). Extra seats are available on any plan.
+            Start a 14-day free trial with no credit card. Facility and seat
+            caps match your license tier. Annual billing is 10× monthly (two
+            months free). Extra seats are available on any plan.
           </p>
         </div>
         <PricingCards />

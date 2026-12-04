@@ -70,6 +70,28 @@ npm run dev
 
 See also `docs/HOSTING.md`.
 
+## Trial reminder cron
+
+Self-serve trials email the supervisor on day 10 and day 13, and mark an unpaid trial expired. The route is idempotent and does nothing to organizations that are not trials (including `meut-demo` and Creator).
+
+Do not add this to the web service's start command. Schedule it as a separate Railway Cron service, or any external scheduler, once per day:
+
+| Variable | Where |
+|----------|--------|
+| `CRON_SECRET` | MEUT web service **and** the cron service |
+| `EMAIL_FROM` | MEUT web service. Example: `MEUT <noreply@your-domain>` |
+| `RESEND_API_KEY` | MEUT web service. Leave unset to no-op email |
+
+Cron start command (replace the host with the existing MEUT URL; do not change DNS):
+
+```bash
+curl -fsS -X POST \
+  -H "Authorization: Bearer $CRON_SECRET" \
+  https://<your-existing-meut-host>/api/cron/trial-reminders
+```
+
+Railway cron schedule: `0 14 * * *` (daily at 14:00 UTC). The same call is safe to repeat; each reminder is sent at most once.
+
 ## Stripe billing
 
 See `docs/STRIPE.md` for full setup. After `npm run stripe:setup`, add to Railway Variables:

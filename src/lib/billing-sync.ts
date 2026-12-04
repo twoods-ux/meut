@@ -10,6 +10,8 @@ import {
 import type { LicenseTier } from "./license";
 import { isLicenseTier } from "./license";
 import { getStripe } from "./stripe";
+import { withTrialWriteBypass } from "./trial-bypass";
+import { PROTECTED_TRIAL_SLUG, TRIAL_STATUS } from "./trial-policy";
 
 export type OrgBillingUpdate = {
   tier?: LicenseTier;
@@ -17,6 +19,7 @@ export type OrgBillingUpdate = {
   extraSeats?: number;
   stripeCustomerId?: string | null;
   stripeSubscriptionId?: string | null;
+  trialStatus?: string | null;
 };
 
 /** Parse subscription items → tier, interval, extraSeats. */
@@ -54,22 +57,45 @@ export async function applyBillingToOrganization(
   organizationId: string,
   data: OrgBillingUpdate
 ) {
-  return prisma.organization.update({
+  return withTrialWriteBypass(() =>
+    prisma.organization.update({
+      where: { id: organizationId },
+      data: {
+        ...(data.tier ? { tier: data.tier } : {}),
+        ...(data.billingInterval !== undefined
+          ? { billingInterval: data.billingInterval }
+          : {}),
+        ...(data.extraSeats !== undefined ? { extraSeats: data.extraSeats } : {}),
+        ...(data.stripeCustomerId !== undefined
+          ? { stripeCustomerId: data.stripeCustomerId }
+          : {}),
+        ...(data.stripeSubscriptionId !== undefined
+          ? { stripeSubscriptionId: data.stripeSubscriptionId }
+          : {}),
+        ...(data.trialStatus !== undefined
+          ? { trialStatus: data.trialStatus }
+          : {}),
+      },
+    })
+  );
+}
+
+async function trialConversionStatus(
+  organizationId: string
+): Promise<string | undefined> {
+  const org = await prisma.organization.findUnique({
     where: { id: organizationId },
-    data: {
-      ...(data.tier ? { tier: data.tier } : {}),
-      ...(data.billingInterval !== undefined
-        ? { billingInterval: data.billingInterval }
-        : {}),
-      ...(data.extraSeats !== undefined ? { extraSeats: data.extraSeats } : {}),
-      ...(data.stripeCustomerId !== undefined
-        ? { stripeCustomerId: data.stripeCustomerId }
-        : {}),
-      ...(data.stripeSubscriptionId !== undefined
-        ? { stripeSubscriptionId: data.stripeSubscriptionId }
-        : {}),
-    },
+    select: { trialStatus: true, tier: true, slug: true },
   });
+  if (!org) return undefined;
+  if (org.slug === PROTECTED_TRIAL_SLUG || org.tier === "CREATOR") return undefined;
+  if (
+    org.trialStatus === TRIAL_STATUS.TRIAL ||
+    org.trialStatus === TRIAL_STATUS.EXPIRED
+  ) {
+    return TRIAL_STATUS.CONVERTED;
+  }
+  return undefined;
 }
 
 export async function syncOrganizationFromSubscription(
@@ -85,7 +111,8 @@ export async function syncOrganizationFromSubscription(
     status === "active" || status === "trialing" || status === "past_due";
 
   if (!billable) {
-    // Incomplete / unpaid / canceled — keep customer link; deleted handler clears tier
+    // Incomplete / unpaid / canceled — keep customer link; deleted handler clears tier.
+    // Do not convert a trial until the subscription is actually billable.
     return applyBillingToOrganization(organizationId, {
       stripeCustomerId: customerId ?? undefined,
       stripeSubscriptionId: subscription.id,
@@ -94,12 +121,14 @@ export async function syncOrganizationFromSubscription(
     });
   }
 
+  const trialStatus = await trialConversionStatus(organizationId);
   return applyBillingToOrganization(organizationId, {
     ...(tier ? { tier } : {}),
     billingInterval: interval,
     extraSeats,
     stripeCustomerId: customerId ?? undefined,
     stripeSubscriptionId: subscription.id,
+    ...(trialStatus ? { trialStatus } : {}),
   });
 }
 
@@ -161,10 +190,12 @@ export async function getOrCreateStripeCustomer(opts: {
       organizationSlug: org.slug,
     },
   });
-  await prisma.organization.update({
-    where: { id: org.id },
-    data: { stripeCustomerId: customer.id },
-  });
+  await withTrialWriteBypass(() =>
+    prisma.organization.update({
+      where: { id: org.id },
+      data: { stripeCustomerId: customer.id },
+    })
+  );
   return customer.id;
 }
 

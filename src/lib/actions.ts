@@ -10,15 +10,25 @@ import {
   assertCanActivateUser,
   setLicenseTier,
 } from "./license-server";
-import { isLicenseTier, type LicenseTier } from "./license";
+import { isCreatorTier, isLicenseTier, type LicenseTier } from "./license";
 import {
   requireStaffSession,
-  requireCustomerSession,
+  requireWritableStaffSession,
+  requireWritableCustomerSession,
   slugifyOrgName,
   resolveCustomerFacility,
   customerFacilityEquipmentWhere,
 } from "./tenant";
 import { claimCheckoutSessionForOrg } from "./billing-sync";
+import { headers } from "next/headers";
+import {
+  clientIpFromForwarded,
+  consumeSignupRateLimit,
+  signupRateLimitMessage,
+  validateTrialSignup,
+} from "./signup-policy";
+import { addDays, PROTECTED_TRIAL_SLUG, TRIAL_LENGTH_DAYS, TRIAL_STATUS, TrialReadOnlyError } from "./trial-policy";
+import { clearSampleData, seedSampleData } from "./sample-data";
 import { isBillingInterval } from "./billing";
 import {
   mergeEquipmentPrintPrefs,
@@ -96,7 +106,7 @@ async function nextWoNumber(organizationId: string): Promise<number> {
 }
 
 export async function createHospital(formData: FormData) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId } = await requireWritableStaffSession();
   await assertCanAddFacility(organizationId);
   const hospId = String(formData.get("hospId") || "").trim();
   const name = String(formData.get("name") || "").trim();
@@ -117,7 +127,7 @@ export async function createHospital(formData: FormData) {
 }
 
 export async function createDepartment(formData: FormData) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId } = await requireWritableStaffSession();
   const hospitalId = String(formData.get("hospitalId") || "");
   const costCtr = String(formData.get("costCtr") || "").trim();
   const name = String(formData.get("name") || "").trim();
@@ -139,7 +149,7 @@ export async function createDepartment(formData: FormData) {
 }
 
 export async function createEquipment(formData: FormData) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId } = await requireWritableStaffSession();
   const controlNum = String(formData.get("controlNum") || "").trim();
   if (!controlNum) throw new Error("Control number required");
   const hospitalId = String(formData.get("hospitalId") || "") || null;
@@ -191,7 +201,7 @@ export async function createEquipment(formData: FormData) {
 }
 
 export async function updateEquipment(id: string, formData: FormData) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId } = await requireWritableStaffSession();
   const existing = await prisma.equipment.findFirst({
     where: { id, organizationId },
   });
@@ -261,7 +271,7 @@ function redirectTechnicians(opts: { error?: string; created?: string }) {
 }
 
 export async function createTechnician(formData: FormData) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId } = await requireWritableStaffSession();
   await assertCanAddUser(organizationId);
   const username = String(formData.get("username") || "").trim().toLowerCase();
   const name = String(formData.get("name") || "").trim();
@@ -295,7 +305,7 @@ export async function createCustomerUser(
   formData: FormData
 ): Promise<FormActionResult> {
   try {
-    const { organizationId, role: actorRole } = await requireStaffSession();
+    const { organizationId, role: actorRole } = await requireWritableStaffSession();
     if (actorRole !== "SUPERVISOR") {
       return {
         ok: false,
@@ -396,7 +406,7 @@ export async function createCustomerUserAction(formData: FormData) {
 }
 
 export async function updateTechnician(id: string, formData: FormData) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId } = await requireWritableStaffSession();
   const existing = await prisma.user.findFirst({
     where: { id, organizationId },
   });
@@ -434,7 +444,7 @@ export async function updateTechnician(id: string, formData: FormData) {
 }
 
 export async function openCmWorkOrder(formData: FormData) {
-  const { organizationId, userId } = await requireStaffSession();
+  const { organizationId, userId } = await requireWritableStaffSession();
   const dateOpened = submittedDateTime(formData, "dateOpened", "Opened date");
 
   let equipmentId = String(formData.get("equipmentId") || "").trim();
@@ -514,7 +524,7 @@ export async function createCustomerCmWorkOrder(
   | { ok: false; error: string }
 > {
   try {
-    const { organizationId, userId, hospitalId } = await requireCustomerSession();
+    const { organizationId, userId, hospitalId } = await requireWritableCustomerSession();
     const equipmentId = String(formData.get("equipmentId") || "").trim();
     if (!equipmentId) {
       return { ok: false, error: "Select a Control # for this CM request" };
@@ -708,7 +718,7 @@ export async function findOpenWorkOrders(opts: {
 }
 
 export async function closeWorkOrder(id: string, formData: FormData) {
-  const { organizationId, userId } = await requireStaffSession();
+  const { organizationId, userId } = await requireWritableStaffSession();
   const existing = await prisma.workOrder.findFirst({
     where: { id, organizationId },
     include: { equipment: true },
@@ -839,7 +849,7 @@ export async function reopenWorkOrder(
   formData: FormData
 ): Promise<FormActionResult> {
   try {
-    const session = await requireStaffSession();
+    const session = await requireWritableStaffSession();
     const actor = await prisma.user.findFirst({
       where: { id: session.userId, organizationId: session.organizationId },
       select: { role: true },
@@ -1004,7 +1014,7 @@ export async function updateWorkOrderDates(
   formData: FormData
 ): Promise<{ ok: true } | { ok: false; error: string }> {
   try {
-    const { organizationId } = await requireStaffSession();
+    const { organizationId } = await requireWritableStaffSession();
     const existing = await prisma.workOrder.findFirst({
       where: { id, organizationId },
       select: {
@@ -1077,7 +1087,7 @@ export async function updateWorkOrderDates(
 
 /** Persist PM checklist step results without closing the work order. */
 export async function savePmChecklist(id: string, formData: FormData) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId } = await requireWritableStaffSession();
   const existing = await prisma.workOrder.findFirst({
     where: { id, organizationId, type: "PM" },
     include: { equipment: true },
@@ -1132,7 +1142,7 @@ export async function savePmChecklist(id: string, formData: FormData) {
  * Discards any step results already recorded on the open work order.
  */
 export async function refreshPmProcedure(id: string) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId } = await requireWritableStaffSession();
   const existing = await prisma.workOrder.findFirst({
     where: { id, organizationId, type: "PM" },
     include: { equipment: true },
@@ -1181,7 +1191,7 @@ export async function deleteOpenWorkOrder(
   | { ok: false; error: string }
 > {
   try {
-    const { organizationId } = await requireStaffSession();
+    const { organizationId } = await requireWritableStaffSession();
     const existing = await prisma.workOrder.findFirst({
       where: { id, organizationId },
       select: {
@@ -1237,7 +1247,7 @@ export async function deleteSelectedPmWorkOrders(
   formData: FormData
 ): Promise<DeleteSelectedPmResult> {
   try {
-    const { organizationId } = await requireStaffSession();
+    const { organizationId } = await requireWritableStaffSession();
     const parsed = parseBulkPmDeleteForm(formData);
     if (!parsed.ok) return parsed;
 
@@ -1410,7 +1420,7 @@ export async function generateEquipmentPmWorkOrder(
   formData: FormData
 ): Promise<GenerateEquipmentPmResult> {
   try {
-    const { organizationId, userId } = await requireStaffSession();
+    const { organizationId, userId } = await requireWritableStaffSession();
     const equipmentId = String(formData.get("equipmentId") || "").trim();
     if (!equipmentId) return { ok: false, error: "Equipment is required" };
 
@@ -1475,7 +1485,7 @@ export async function generateEquipmentPmWorkOrder(
 }
 
 export async function generatePmWorkOrders(formData: FormData) {
-  const { organizationId, userId } = await requireStaffSession();
+  const { organizationId, userId } = await requireWritableStaffSession();
   const month = parsePmMonth(formData.get("month"));
   if (!month) throw new Error("month must be YYYY-MM");
   const dateOpened = submittedDateTime(formData, "dateOpened", "Opened date");
@@ -1526,7 +1536,7 @@ export async function generatePmWorkOrders(formData: FormData) {
 }
 
 export async function createContract(formData: FormData) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId } = await requireWritableStaffSession();
   const contractNum = String(formData.get("contractNum") || "").trim();
   const hospitalId = String(formData.get("hospitalId") || "") || null;
   let hospId: string | null = null;
@@ -1556,20 +1566,30 @@ export async function createContract(formData: FormData) {
 }
 
 export async function updateLicenseTier(formData: FormData) {
-  const { organizationId, role } = await requireStaffSession();
+  const { organizationId, role } = await requireWritableStaffSession();
   if (role !== "SUPERVISOR") {
     throw new Error("Only supervisors can change the MEUT plan");
   }
   const tier = String(formData.get("tier") || "").trim();
   if (!isLicenseTier(tier)) throw new Error("Invalid plan tier");
+  if (isCreatorTier(tier)) {
+    const org = await prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { tier: true, slug: true },
+    });
+    if (org?.tier !== "CREATOR" && org?.slug !== PROTECTED_TRIAL_SLUG) {
+      throw new Error("Creator is not a self-serve plan");
+    }
+  }
   await setLicenseTier(tier, organizationId);
   revalidatePath("/settings");
   revalidatePath("/facilities");
 }
 
 /**
- * Public signup: create Organization + first SUPERVISOR user.
- * Default tier STARTER; optional trial PROFESSIONAL via form.
+ * Public signup: 14-day free trial, no card.
+ * Creates a new organization (trialStatus TRIAL) and its first SUPERVISOR.
+ * A completed Stripe Checkout session, when present, converts the org instead.
  */
 export async function signupOrganization(formData: FormData): Promise<
   | {
@@ -1578,18 +1598,34 @@ export async function signupOrganization(formData: FormData): Promise<
       preferredTier: LicenseTier;
       preferredInterval: "MONTHLY" | "ANNUAL";
       claimedCheckout: boolean;
+      trial: boolean;
     }
   | { ok: false; error: string }
 > {
   try {
-    const orgName = String(formData.get("orgName") || "").trim();
-    const name = String(formData.get("name") || "").trim();
-    const username = String(formData.get("username") || "")
-      .trim()
-      .toLowerCase();
-    const password = String(formData.get("password") || "");
+    const headerList = headers();
+    const ip = clientIpFromForwarded(
+      headerList.get("x-forwarded-for"),
+      headerList.get("x-real-ip")
+    );
+    const limit = consumeSignupRateLimit(ip);
+    if (!limit.ok) {
+      return { ok: false, error: signupRateLimitMessage(limit.retryAfterSec) };
+    }
+
+    const parsed = validateTrialSignup({
+      companyName: String(formData.get("orgName") || ""),
+      supervisorName: String(formData.get("name") || ""),
+      username: String(formData.get("username") || ""),
+      email: String(formData.get("email") || ""),
+      password: String(formData.get("password") || ""),
+    });
+    if (!parsed.ok) return parsed;
+
+    const { companyName, supervisorName, username, email, password } = parsed.value;
     const tierRaw = String(formData.get("tier") || "STARTER").trim();
-    const preferredTier: LicenseTier = isLicenseTier(tierRaw) ? tierRaw : "STARTER";
+    const preferredTier: LicenseTier =
+      isLicenseTier(tierRaw) && !isCreatorTier(tierRaw) ? tierRaw : "STARTER";
     const intervalRaw = String(formData.get("interval") || "MONTHLY").trim();
     const preferredInterval = isBillingInterval(intervalRaw)
       ? intervalRaw
@@ -1598,44 +1634,51 @@ export async function signupOrganization(formData: FormData): Promise<
       formData.get("checkoutSessionId") || ""
     ).trim();
 
-    if (!orgName || !name || !username || password.length < 6) {
-      return {
-        ok: false,
-        error: "Organization, name, username, and password (6+ chars) required",
-      };
-    }
-
     const existingUser = await prisma.user.findUnique({ where: { username } });
     if (existingUser) {
       return { ok: false, error: "Username already taken" };
     }
+    const existingEmail = await prisma.user.findFirst({
+      where: { email: { equals: email, mode: "insensitive" } },
+      select: { id: true },
+    });
+    if (existingEmail) {
+      return { ok: false, error: "An account with that email already exists" };
+    }
 
-    let slug = slugifyOrgName(orgName);
+    let slug = slugifyOrgName(companyName);
+    if (slug === PROTECTED_TRIAL_SLUG) {
+      slug = `${slug}-trial`;
+    }
     const slugTaken = await prisma.organization.findUnique({ where: { slug } });
-    if (slugTaken) {
+    if (slugTaken || slug === PROTECTED_TRIAL_SLUG) {
       slug = `${slug}-${Date.now().toString(36).slice(-4)}`;
     }
 
     const passwordHash = await bcrypt.hash(password, 10);
-    // Start on STARTER until Stripe webhook / claim upgrades the tier
+    const now = new Date();
     const org = await prisma.$transaction(async (tx) => {
       const created = await tx.organization.create({
         data: {
-          name: orgName,
+          name: companyName,
           slug,
-          tier: checkoutSessionId ? preferredTier : "STARTER",
+          tier: "STARTER",
           active: true,
+          trialStatus: TRIAL_STATUS.TRIAL,
+          trialStartedAt: now,
+          trialEndsAt: addDays(now, TRIAL_LENGTH_DAYS),
         },
       });
-      await tx.user.create({
+      const supervisor = await tx.user.create({
         data: {
           organizationId: created.id,
           username,
-          name,
+          name: supervisorName,
+          email,
           passwordHash,
           role: "SUPERVISOR",
           techId: "SUP",
-          initials: name
+          initials: supervisorName
             .split(/\s+/)
             .map((p) => p[0])
             .join("")
@@ -1647,6 +1690,11 @@ export async function signupOrganization(formData: FormData): Promise<
       });
       await tx.counter.create({
         data: { id: `wo:${created.id}`, value: 1000 },
+      });
+      await seedSampleData(tx, {
+        organizationId: created.id,
+        slug,
+        supervisorUserId: supervisor.id,
       });
       return created;
     });
@@ -1673,9 +1721,13 @@ export async function signupOrganization(formData: FormData): Promise<
       preferredTier,
       preferredInterval,
       claimedCheckout,
+      trial: !claimedCheckout,
     };
   } catch (e) {
     console.error("[signup]", e);
+    if (e instanceof Prisma.PrismaClientKnownRequestError && e.code === "P2002") {
+      return { ok: false, error: "Username or email already taken" };
+    }
     return {
       ok: false,
       error: e instanceof Error ? e.message : "Signup failed",
@@ -1683,10 +1735,42 @@ export async function signupOrganization(formData: FormData): Promise<
   }
 }
 
+/** Supervisor-only. Deletes isSample rows in this organization and nothing else. */
+export async function clearOrganizationSampleData(): Promise<
+  | { ok: true; removed: Awaited<ReturnType<typeof clearSampleData>> }
+  | { ok: false; error: string }
+> {
+  try {
+    const session = await requireWritableStaffSession();
+    if (session.role !== "SUPERVISOR") {
+      return { ok: false, error: "Only supervisors can clear sample data" };
+    }
+    const removed = await clearSampleData(prisma, session.organizationId);
+    revalidatePath("/settings");
+    revalidatePath("/dashboard");
+    revalidatePath("/facilities");
+    revalidatePath("/equipment");
+    revalidatePath("/cm-work-orders");
+    revalidatePath("/pm-work-orders");
+    revalidatePath("/technicians");
+    revalidatePath("/portal/inventory");
+    return { ok: true, removed };
+  } catch (error) {
+    if (error instanceof TrialReadOnlyError) {
+      return { ok: false, error: error.message };
+    }
+    console.error("[sample-data] clear", error);
+    return {
+      ok: false,
+      error: error instanceof Error ? error.message : "Could not clear sample data",
+    };
+  }
+}
+
 export async function saveEquipmentPrintPrefs(
   columns: EquipmentPrintColumnId[]
 ) {
-  const { userId } = await requireStaffSession();
+  const { userId } = await requireWritableStaffSession();
   const sanitized = sanitizeEquipmentPrintColumns(columns);
   if (!sanitized) throw new Error("Select at least one print column");
   const user = await prisma.user.findUnique({

@@ -61,10 +61,14 @@ function LoginForm() {
         <p className="mb-7 text-center text-[11px] font-semibold uppercase tracking-[0.18em] text-slate-400">
           Sign in to your account
         </p>
-        {fromSignup ? (
+        {search.get("signup") === "trial" ? (
           <p className="mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-center text-sm text-emerald-800 ring-1 ring-emerald-200">
-            Organization created. Log in to complete Stripe checkout for your
-            plan.
+            Your 14-day free trial is ready. Log in to explore the sample data.
+            No credit card required.
+          </p>
+        ) : fromSignup ? (
+          <p className="mb-4 rounded-lg bg-emerald-50 px-3 py-2 text-center text-sm text-emerald-800 ring-1 ring-emerald-200">
+            Organization created. Log in to finish setting up your plan.
           </p>
         ) : null}
         {idleLogout ? (
@@ -137,7 +141,7 @@ function LoginForm() {
             href="/signup"
             className="font-semibold text-brand-600 hover:text-brand-700 hover:underline"
           >
-            Create an organization
+            Start a 14-day free trial
           </Link>
           {" · "}
           <Link

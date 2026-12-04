@@ -2,7 +2,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
-import { requireStaffSession } from "@/lib/tenant";
+import { requireWritableStaffSession } from "@/lib/tenant";
+import { isTrialReadOnlyError, TRIAL_READ_ONLY_MESSAGE } from "@/lib/trial-policy";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +42,7 @@ export async function GET() {
 /** POST — supervisor uploads logo (multipart file field "logo"). */
 export async function POST(req: NextRequest) {
   try {
-    const staff = await requireStaffSession();
+    const staff = await requireWritableStaffSession();
     if (staff.role !== "SUPERVISOR") {
       return NextResponse.json({ error: "Supervisors only" }, { status: 403 });
     }
@@ -74,6 +75,9 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ ok: true });
   } catch (e) {
+    if (isTrialReadOnlyError(e)) {
+      return NextResponse.json({ error: TRIAL_READ_ONLY_MESSAGE }, { status: 403 });
+    }
     const msg = e instanceof Error ? e.message : "Upload failed";
     const status = msg === "Unauthorized" || msg.includes("Customers") ? 401 : 500;
     return NextResponse.json({ error: msg }, { status });
@@ -83,7 +87,7 @@ export async function POST(req: NextRequest) {
 /** DELETE — remove custom logo (back to MEUT default on prints). */
 export async function DELETE() {
   try {
-    const staff = await requireStaffSession();
+    const staff = await requireWritableStaffSession();
     if (staff.role !== "SUPERVISOR") {
       return NextResponse.json({ error: "Supervisors only" }, { status: 403 });
     }
@@ -93,6 +97,9 @@ export async function DELETE() {
     });
     return NextResponse.json({ ok: true });
   } catch (e) {
+    if (isTrialReadOnlyError(e)) {
+      return NextResponse.json({ error: TRIAL_READ_ONLY_MESSAGE }, { status: 403 });
+    }
     const msg = e instanceof Error ? e.message : "Delete failed";
     return NextResponse.json({ error: msg }, { status: 500 });
   }
