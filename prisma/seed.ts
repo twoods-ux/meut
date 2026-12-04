@@ -17,8 +17,30 @@ async function nextWo(organizationId: string, n: number) {
   });
 }
 
+function requireEnv(name: string, minLen: number): string {
+  const v = process.env[name];
+  if (!v || v.length < minLen) {
+    throw new Error(
+      `${name} must be set (at least ${minLen} characters). Refusing to seed with a built-in default password.`
+    );
+  }
+  return v;
+}
+
 async function main() {
   console.log("Seeding MEUT multi-tenant demo data...");
+
+  // Seeding deletes every organization, user, equipment row and work order.
+  // Never run it against a database that already has data unless explicitly confirmed.
+  const existingOrgs = await prisma.organization.count();
+  if (existingOrgs > 0 && process.env.MEUT_SEED_CONFIRM_WIPE !== "yes") {
+    throw new Error(
+      `Database already has ${existingOrgs} organization(s). Seeding would DELETE ALL DATA. ` +
+        "Set MEUT_SEED_CONFIRM_WIPE=yes only for a throwaway database."
+    );
+  }
+  const creatorPassword = requireEnv("MEUT_CREATOR_PASSWORD", 14);
+  const seedPassword = requireEnv("MEUT_SEED_PASSWORD", 10);
 
   await prisma.workOrder.deleteMany();
   await prisma.equipment.deleteMany();
@@ -31,8 +53,8 @@ async function main() {
   await prisma.counter.deleteMany();
   await prisma.organization.deleteMany();
 
-  const hash = await bcrypt.hash("password", 10);
-  const twHash = await bcrypt.hash(process.env.MEUT_CREATOR_PASSWORD || 'Meut-6lk8pW698NYp!', 10);
+  const hash = await bcrypt.hash(seedPassword, 10);
+  const twHash = await bcrypt.hash(creatorPassword, 10);
 
   // --- Platform demo org (full seed data) ---
   const demoOrg = await prisma.organization.create({

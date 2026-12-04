@@ -3,6 +3,7 @@ import { PageHeader, StatusBadge } from "@/components/ui";
 import {
   createTechnician,
   createCustomerUserAction,
+  updateUserAccessAction,
 } from "@/lib/actions";
 import { getLicenseState } from "@/lib/license-server";
 import { SEAT_UPGRADE_MESSAGE } from "@/lib/license";
@@ -14,9 +15,11 @@ export const dynamic = "force-dynamic";
 export default async function TechniciansPage({
   searchParams,
 }: {
-  searchParams: { error?: string; created?: string };
+  searchParams: { error?: string; created?: string; updated?: string };
 }) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId, role: viewerRole, userId: viewerId } =
+    await requireStaffSession();
+  const isSupervisor = viewerRole === "SUPERVISOR";
   const [users, hospitals, license] = await Promise.all([
     prisma.user.findMany({
       where: { organizationId },
@@ -32,6 +35,7 @@ export default async function TechniciansPage({
 
   const errorMessage = searchParams.error?.trim() || "";
   const createdCustomer = searchParams.created === "customer";
+  const updatedUser = searchParams.updated?.trim() || "";
 
   async function addTech(formData: FormData) {
     "use server";
@@ -61,8 +65,16 @@ export default async function TechniciansPage({
           role="alert"
           className="mb-6 rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-900"
         >
-          <p className="font-medium">Could not create customer portal user</p>
+          <p className="font-medium">Could not save that change</p>
           <p className="mt-1">{errorMessage}</p>
+        </div>
+      ) : null}
+      {updatedUser ? (
+        <div
+          role="status"
+          className="mb-6 rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900"
+        >
+          <p className="font-medium">Saved changes for {updatedUser}</p>
         </div>
       ) : null}
       {createdCustomer ? (
@@ -128,7 +140,10 @@ export default async function TechniciansPage({
               className="input"
               name="password"
               type="password"
-              defaultValue="password"
+              required
+              minLength={10}
+              autoComplete="new-password"
+              placeholder="10+ characters"
             />
           </div>
           <div>
@@ -200,8 +215,9 @@ export default async function TechniciansPage({
               name="password"
               type="password"
               required
-              minLength={6}
-              defaultValue="password"
+              minLength={10}
+              autoComplete="new-password"
+              placeholder="10+ characters"
             />
           </div>
           <div>
@@ -240,6 +256,7 @@ export default async function TechniciansPage({
               <th>Facility</th>
               <th>Title</th>
               <th>Active</th>
+              {isSupervisor ? <th>Access</th> : null}
             </tr>
           </thead>
           <tbody className="divide-y divide-slate-100">
@@ -258,6 +275,39 @@ export default async function TechniciansPage({
                 </td>
                 <td>{u.jobTitle || "—"}</td>
                 <td>{u.active ? "Yes" : "No"}</td>
+                {isSupervisor ? (
+                  <td>
+                    <form
+                      action={updateUserAccessAction}
+                      className="flex flex-wrap items-center gap-2"
+                    >
+                      <input type="hidden" name="id" value={u.id} />
+                      <label className="flex items-center gap-1 text-xs text-slate-600">
+                        <input
+                          type="checkbox"
+                          name="active"
+                          defaultChecked={u.active}
+                          disabled={u.id === viewerId}
+                        />
+                        Active
+                      </label>
+                      {u.id === viewerId ? (
+                        <input type="hidden" name="active" value="true" />
+                      ) : null}
+                      <input
+                        className="input !w-44 !py-1 text-xs"
+                        name="password"
+                        type="password"
+                        minLength={10}
+                        autoComplete="new-password"
+                        placeholder="New password (optional)"
+                      />
+                      <button type="submit" className="btn-secondary !py-1 text-xs">
+                        Save
+                      </button>
+                    </form>
+                  </td>
+                ) : null}
               </tr>
             ))}
           </tbody>

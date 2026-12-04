@@ -252,20 +252,35 @@ function actionErrorMessage(error: unknown, fallback: string): string {
   return fallback;
 }
 
-function redirectTechnicians(opts: { error?: string; created?: string }) {
+function redirectTechnicians(opts: {
+  error?: string;
+  created?: string;
+  updated?: string;
+}) {
   const params = new URLSearchParams();
   if (opts.error) params.set("error", opts.error.slice(0, 300));
   if (opts.created) params.set("created", opts.created);
+  if (opts.updated) params.set("updated", opts.updated.slice(0, 64));
   const q = params.toString();
   redirect(q ? `/technicians?${q}` : "/technicians");
 }
 
+const MIN_STAFF_PASSWORD_LENGTH = 10;
+
 export async function createTechnician(formData: FormData) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId, role: actorRole } = await requireStaffSession();
+  if (actorRole !== "SUPERVISOR") {
+    throw new Error("Only supervisors can add staff users");
+  }
   await assertCanAddUser(organizationId);
   const username = String(formData.get("username") || "").trim().toLowerCase();
   const name = String(formData.get("name") || "").trim();
-  const password = String(formData.get("password") || "password");
+  const password = String(formData.get("password") || "");
+  if (password.length < MIN_STAFF_PASSWORD_LENGTH) {
+    throw new Error(
+      `Password must be at least ${MIN_STAFF_PASSWORD_LENGTH} characters`
+    );
+  }
   let role = (String(formData.get("role") || "TECH") as string) || "TECH";
   if (role === "CUSTOMER") {
     throw new Error("Use Add Customer Portal User to create customer accounts");
@@ -326,8 +341,11 @@ export async function createCustomerUser(
           "Username must be 2–64 characters (letters, numbers, . _ - only)",
       };
     }
-    if (password.length < 6) {
-      return { ok: false, error: "Password must be at least 6 characters" };
+    if (password.length < MIN_STAFF_PASSWORD_LENGTH) {
+      return {
+        ok: false,
+        error: `Password must be at least ${MIN_STAFF_PASSWORD_LENGTH} characters`,
+      };
     }
     if (!hospitalId) {
       return { ok: false, error: "Select a facility for this customer user" };
@@ -395,8 +413,73 @@ export async function createCustomerUserAction(formData: FormData) {
   redirectTechnicians({ created: "customer" });
 }
 
+/**
+ * Supervisor-only: turn a user's access on/off and/or set a new password.
+ * Used by the Technicians / Users table. Never reveals or logs passwords.
+ */
+export async function updateUserAccessAction(formData: FormData) {
+  const { organizationId, userId, role: actorRole } = await requireStaffSession();
+
+  async function apply(): Promise<{ error?: string; updated?: string }> {
+    if (actorRole !== "SUPERVISOR") {
+      return { error: "Only supervisors can change user access" };
+    }
+    const id = String(formData.get("id") || "");
+    const target = await prisma.user.findFirst({
+      where: { id, organizationId },
+    });
+    if (!target) return { error: "User not found in your organization" };
+
+    const wantActive =
+      formData.get("active") === "on" || formData.get("active") === "true";
+    const newPassword = String(formData.get("password") || "");
+    if (newPassword && newPassword.length < MIN_STAFF_PASSWORD_LENGTH) {
+      return {
+        error: `New password must be at least ${MIN_STAFF_PASSWORD_LENGTH} characters`,
+      };
+    }
+    if (!wantActive && target.id === userId) {
+      return { error: "You cannot deactivate your own account" };
+    }
+    if (!wantActive && target.active && target.role === "SUPERVISOR") {
+      const otherSupervisors = await prisma.user.count({
+        where: {
+          organizationId,
+          role: "SUPERVISOR",
+          active: true,
+          id: { not: target.id },
+        },
+      });
+      if (otherSupervisors === 0) {
+        return { error: "Keep at least one active supervisor in the organization" };
+      }
+    }
+    if (wantActive && !target.active) {
+      try {
+        await assertCanActivateUser(target.id, true, organizationId);
+      } catch (e) {
+        return { error: actionErrorMessage(e, "Seat limit reached. Upgrade your plan.") };
+      }
+    }
+    const data: { active: boolean; passwordHash?: string } = {
+      active: wantActive,
+    };
+    if (newPassword) data.passwordHash = await bcrypt.hash(newPassword, 10);
+    await prisma.user.update({ where: { id: target.id }, data });
+    revalidatePath("/technicians");
+    return { updated: target.username };
+  }
+
+  const result = await apply();
+  if (result.error) redirectTechnicians({ error: result.error });
+  redirectTechnicians({ updated: result.updated });
+}
+
 export async function updateTechnician(id: string, formData: FormData) {
-  const { organizationId } = await requireStaffSession();
+  const { organizationId, role: actorRole } = await requireStaffSession();
+  if (actorRole !== "SUPERVISOR") {
+    throw new Error("Only supervisors can edit users");
+  }
   const existing = await prisma.user.findFirst({
     where: { id, organizationId },
   });

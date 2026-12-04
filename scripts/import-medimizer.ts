@@ -7,6 +7,7 @@ import fs from "fs";
 import path from "path";
 import { PrismaClient } from "@prisma/client";
 import bcrypt from "bcryptjs";
+import { randomBytes } from "crypto";
 
 const prisma = new PrismaClient();
 
@@ -310,7 +311,9 @@ async function main() {
   }
 
   const protectedUsernames = new Set(["tw", "supervisor"]);
-  const defaultHash = await bcrypt.hash("ChangeMe1!", 10);
+  // Imported staff get a random, unknown password so nobody can sign in with a shared default.
+  // A supervisor sets each person's real password in Technicians / Users.
+  const defaultHash = await bcrypt.hash(randomBytes(32).toString("hex"), 10);
   for (const emp of bundle.employees) {
     if (!emp.username || !emp.techId) continue;
     if (protectedUsernames.has(emp.username.toLowerCase())) {

@@ -43,6 +43,17 @@ export const authOptions: NextAuthOptions = {
   ],
   callbacks: {
     async jwt({ token, user }) {
+      // Re-check on every session read: a deactivated user or organization loses
+      // access immediately instead of keeping a 30-day token.
+      if (!user && token.sub) {
+        const current = await prisma.user.findUnique({
+          where: { id: token.sub },
+          select: { active: true, organization: { select: { active: true } } },
+        });
+        if (!current || !current.active || !current.organization?.active) {
+          return { invalid: true } as typeof token;
+        }
+      }
       if (user) {
         const u = user as {
           role?: string;
@@ -64,6 +75,9 @@ export const authOptions: NextAuthOptions = {
       return token;
     },
     async session({ session, token }) {
+      if ((token as { invalid?: boolean }).invalid) {
+        return { ...session, user: undefined } as unknown as typeof session;
+      }
       if (session.user) {
         session.user.id = token.sub;
         session.user.role = token.role as string;
