@@ -26,6 +26,28 @@ const DEMO_USERNAMES = ["supervisor", "tech", "alex", "customer", "acme_admin"];
 const DEMO_ORG_SLUGS = ["acme-clinical"];
 const PUBLISHED_DEFAULT_PASSWORDS = ["password", "ChangeMe1!"];
 const PROTECTED_USERNAMES = new Set(["tw"]);
+// Rudy Benavidez: keep his account and password exactly as they are. Matched by name
+// (any spelling that contains "benavid") and by username, plus an optional exact list
+// in MEUT_LOCKDOWN_PROTECT (comma-separated usernames). Never deactivated or randomized.
+const PROTECTED_NAME_PATTERN = /benavid/i;
+const EXTRA_PROTECTED = new Set(
+  (process.env.MEUT_LOCKDOWN_PROTECT || "")
+    .split(",")
+    .map((x) => x.trim().toLowerCase())
+    .filter(Boolean)
+);
+
+function isProtectedPerson(u: {
+  username: string;
+  name: string | null;
+  firstName: string | null;
+  lastName: string | null;
+}): boolean {
+  const uname = u.username.toLowerCase();
+  if (PROTECTED_USERNAMES.has(uname) || EXTRA_PROTECTED.has(uname)) return true;
+  const full = [u.name, u.firstName, u.lastName, u.username].filter(Boolean).join(" ");
+  return PROTECTED_NAME_PATTERN.test(full);
+}
 
 async function main() {
   const mode = (process.env.MEUT_RUN_LOCKDOWN || "dry").toLowerCase();
@@ -40,6 +62,9 @@ async function main() {
     select: {
       id: true,
       username: true,
+      name: true,
+      firstName: true,
+      lastName: true,
       role: true,
       active: true,
       passwordHash: true,
@@ -68,20 +93,27 @@ async function main() {
       }
     }
     const isDemoName = DEMO_USERNAMES.includes(u.username.toLowerCase());
-    const protectedUser = PROTECTED_USERNAMES.has(u.username.toLowerCase());
+    const protectedUser = isProtectedPerson(u);
     const flags = [
       isDemoName ? "DEMO-NAME" : "",
       defaultPw ? "DEFAULT-PASSWORD" : "",
-      protectedUser ? "PROTECTED(tw)" : "",
+      protectedUser ? "PROTECTED(excluded)" : "",
     ]
       .filter(Boolean)
       .join(",");
     console.log(
-      `  - ${u.organization.slug}/${u.username} | role=${u.role} | active=${u.active}${flags ? " | " + flags : ""}`
+      `  - ${u.organization.slug}/${u.username} | name="${u.name}" | role=${u.role} | active=${u.active}${flags ? " | " + flags : ""}`
     );
     if (isDemoName && u.active && !protectedUser) toDeactivate.push(u.id);
     if (defaultPw && !protectedUser && !isDemoName) toRandomize.push(u.id);
   }
+
+  const protectedList = users
+    .filter((u) => isProtectedPerson(u))
+    .map((u) => `${u.organization.slug}/${u.username} (role=${u.role}, active=${u.active})`);
+  console.log(
+    `[lockdown] protected, never changed: ${protectedList.length ? protectedList.join("; ") : "NONE MATCHED"}`
+  );
 
   const orgsToDeactivate = orgs.filter(
     (o) => DEMO_ORG_SLUGS.includes(o.slug) && o.active
