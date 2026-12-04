@@ -35,7 +35,8 @@ export default withAuth(
   },
   {
     callbacks: {
-      authorized: ({ token }) => !!token,
+      authorized: ({ token }) =>
+        !!token && !(token as { invalid?: boolean }).invalid,
     },
   }
 );

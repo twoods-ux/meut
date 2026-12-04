@@ -50,11 +50,16 @@ railway up
 # or connect GitHub and enable auto-deploy
 ```
 
-Optional seed after first deploy (one-shot shell / one-off command):
+Seeding sample data is for brand-new throwaway databases only. It deletes everything and refuses to run
+without `MEUT_CREATOR_PASSWORD` and `MEUT_SEED_PASSWORD` (and without `MEUT_SEED_CONFIRM_WIPE=yes` if any
+organization exists). Do not seed a production database.
 
-```bash
-railway run npm run db:seed
-```
+## Account lockdown (one-time, production)
+
+`scripts/lockdown-accounts.ts` deactivates demo/test accounts and replaces published default passwords.
+Set `MEUT_RUN_LOCKDOWN=dry` on the web service and redeploy to print a report in the deploy logs (no changes),
+then `MEUT_RUN_LOCKDOWN=apply` to apply. Optionally set `MEUT_NEW_TW_PASSWORD` (14+ characters) with `apply` to
+rotate the `tw` password. Remove all three variables immediately after the run.
 
 ## Local Postgres (optional)
 
@@ -62,7 +67,7 @@ SQLite `prisma/dev.db` is left on disk for reference only; the Prisma schema is 
 
 ```bash
 docker compose up -d
-cp .env.example .env   # edit NEXTAUTH_* as needed
+cp .env.example .env   # edit NEXTAUTH_* and set MEUT_CREATOR_PASSWORD / MEUT_SEED_PASSWORD
 npx prisma db push
 npm run db:seed
 npm run dev

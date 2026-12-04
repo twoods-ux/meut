@@ -5,10 +5,12 @@ import { PageHeader } from "@/components/ui";
 import { ImportMdbForm } from "@/components/import-mdb-form";
 import { ImportCsvForm } from "@/components/import-csv-form";
 import { OrgLogoForm } from "@/components/org-logo-form";
+import { OrgBackupCard } from "@/components/org-backup-card";
 import { prisma } from "@/lib/prisma";
 import { updateLicenseTier } from "@/lib/actions";
 import { getLicenseState } from "@/lib/license-server";
 import { requireOrgSession } from "@/lib/tenant";
+import { canDownloadOrgBackup } from "@/lib/org-backup";
 import { LICENSE_TIERS, TIER_ORDER } from "@/lib/license";
 import type { ImportMdbCounts } from "@/lib/import-mdb";
 import { cn } from "@/lib/utils";
@@ -132,6 +134,12 @@ export default async function SettingsPage() {
       <div className="mb-8">
         <OrgLogoForm hasLogo={hasLogo} />
       </div>
+
+      {canDownloadOrgBackup(session.user?.role) ? (
+        <div className="mb-8">
+          <OrgBackupCard />
+        </div>
+      ) : null}
 
       <div className="mb-8">
         <ImportCsvForm />

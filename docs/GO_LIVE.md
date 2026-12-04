@@ -10,7 +10,10 @@ This is a **Cloudflare quick tunnel** (`cloudflared tunnel --url http://127.0.0.
 - `NEXTAUTH_URL` set to the public HTTPS URL above; `AUTH_TRUST_HOST=true`
 - Tunnel: `/workspace/harvestcems/cloudflared` quick tunnel → port 3000
 
-## Logins (password for all: `password`)
+## Logins (historical list; passwords are no longer documented)
+
+The accounts below existed in the original demo import. Do not reuse any shared password. In production, supervisors set
+individual passwords in Technicians / Users, and demo accounts should be deactivated.
 
 ### MEUT Demo org (`meut-demo`, PROFESSIONAL)
 
@@ -45,8 +48,8 @@ Imported hospitals include Coastal Bend Surgery Center, Corpus Christi Endoscopy
 ## Verified
 
 - Public `/login` returns 200 over HTTPS
-- `supervisor` / `password` → session SUPERVISOR, dashboard loads
-- `customer` / `password` → session CUSTOMER, `/portal/inventory` loads Coastal Bend data (view-only portal)
+- supervisor login → session SUPERVISOR, dashboard loads
+- customer login → session CUSTOMER, `/portal/inventory` loads Coastal Bend data (view-only portal)
 
 ## Caveats
 
