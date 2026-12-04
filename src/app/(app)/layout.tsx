@@ -3,11 +3,13 @@ import { redirect } from "next/navigation";
 import { authOptions } from "@/lib/auth";
 import { Sidebar } from "@/components/sidebar";
 import { SiteFooter } from "@/components/site-footer";
+import { TrialBanner } from "@/components/trial-banner";
 
 export default async function AppLayout({ children }: { children: React.ReactNode }) {
   const session = await getServerSession(authOptions);
   if (!session) redirect("/login");
-  if (!session.user?.organizationId) redirect("/login");
+  const organizationId = session.user?.organizationId;
+  if (!organizationId) redirect("/login");
   if (session.user?.role === "CUSTOMER") redirect("/portal/inventory");
   return (
     <div className="flex min-h-screen bg-[var(--background)] print:block print:bg-white">
@@ -30,6 +32,10 @@ export default async function AppLayout({ children }: { children: React.ReactNod
           </div>
         </div>
         <div className="mx-auto w-full max-w-7xl flex-1 px-4 py-6 sm:px-6 sm:py-8 lg:px-8 print:max-w-none print:px-0 print:py-0">
+          <TrialBanner
+            organizationId={organizationId}
+            role={session.user.role}
+          />
           {children}
         </div>
         <SiteFooter />

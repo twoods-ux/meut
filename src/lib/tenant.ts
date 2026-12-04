@@ -2,6 +2,7 @@ import { getServerSession } from "next-auth";
 import { Prisma } from "@prisma/client";
 import { authOptions } from "./auth";
 import { prisma } from "./prisma";
+import { assertOrganizationWritable } from "./trial-guard";
 
 export type OrgSession = {
   userId: string;
@@ -37,6 +38,22 @@ export async function requireStaffSession(): Promise<OrgSession> {
   if (session.role === "CUSTOMER") {
     throw new Error("Customers cannot access staff actions");
   }
+  return session;
+}
+
+/** Staff session that may change data. Expired unpaid trials throw. */
+export async function requireWritableStaffSession(): Promise<OrgSession> {
+  const session = await requireStaffSession();
+  await assertOrganizationWritable(session.organizationId);
+  return session;
+}
+
+/** Customer session that may change data. Expired unpaid trials throw. */
+export async function requireWritableCustomerSession(): Promise<
+  OrgSession & { hospitalId: string }
+> {
+  const session = await requireCustomerSession();
+  await assertOrganizationWritable(session.organizationId);
   return session;
 }
 

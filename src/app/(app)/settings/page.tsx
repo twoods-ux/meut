@@ -7,7 +7,8 @@ import { ImportCsvForm } from "@/components/import-csv-form";
 import { OrgLogoForm } from "@/components/org-logo-form";
 import { OrgBackupCard } from "@/components/org-backup-card";
 import { prisma } from "@/lib/prisma";
-import { updateLicenseTier } from "@/lib/actions";
+import { clearOrganizationSampleData, updateLicenseTier } from "@/lib/actions";
+import { SAMPLE_PORTAL_PASSWORD } from "@/lib/sample-data-plan";
 import { getLicenseState } from "@/lib/license-server";
 import { requireOrgSession } from "@/lib/tenant";
 import { canDownloadOrgBackup } from "@/lib/org-backup";
@@ -28,7 +29,11 @@ function parseLastImport(summary: string | null | undefined): ImportMdbCounts | 
   }
 }
 
-export default async function SettingsPage() {
+export default async function SettingsPage({
+  searchParams,
+}: {
+  searchParams?: { sampleCleared?: string; sampleError?: string };
+}) {
   const session = await getServerSession(authOptions);
   if (!session) redirect("/login");
   if (session.user?.role !== "SUPERVISOR") {
@@ -42,6 +47,15 @@ export default async function SettingsPage() {
     select: { logoDataUrl: true },
   });
   const hasLogo = Boolean(orgLogo?.logoDataUrl);
+  const [sampleEquipment, samplePortal] = await Promise.all([
+    prisma.equipment.count({
+      where: { organizationId, isSample: true },
+    }),
+    prisma.user.findFirst({
+      where: { organizationId, isSample: true, role: "CUSTOMER" },
+      select: { username: true },
+    }),
+  ]);
   const lastImport = {
     at: license.lastImportAt?.toISOString() ?? null,
     counts: parseLastImport(license.lastImportSummary),
@@ -50,6 +64,25 @@ export default async function SettingsPage() {
   async function changeTier(formData: FormData) {
     "use server";
     await updateLicenseTier(formData);
+  }
+
+  async function clearSample(formData: FormData) {
+    "use server";
+    if (String(formData.get("confirm") || "") !== "yes") {
+      redirect("/settings?sampleError=Confirm+that+you+want+to+clear+sample+data");
+    }
+    const result = await clearOrganizationSampleData();
+    if (!result.ok) {
+      redirect(`/settings?sampleError=${encodeURIComponent(result.error)}`);
+    }
+    const summary = [
+      `${result.removed.hospitals} facilities`,
+      `${result.removed.departments} departments`,
+      `${result.removed.equipment} equipment`,
+      `${result.removed.workOrders} work orders`,
+      `${result.removed.users} portal users`,
+    ].join(", ");
+    redirect(`/settings?sampleCleared=${encodeURIComponent(summary)}`);
   }
 
   return (
@@ -130,6 +163,54 @@ export default async function SettingsPage() {
         />
       </div>
       )}
+
+      <div className="card mb-8">
+        <h2 className="font-semibold text-slate-900">Sample data</h2>
+        <p className="mt-1 text-sm text-slate-500">
+          Trial organizations start with fictional facilities, equipment, PM and
+          CM work orders, and a customer portal user. Every seeded record is
+          labeled {`"SAMPLE —"`}. Clearing removes only those records. The
+          sample portal user uses one seat on the Starter plan; clearing it
+          frees that seat.
+        </p>
+        {samplePortal ? (
+          <p className="mt-3 rounded-lg bg-slate-50 px-3 py-2 text-sm text-slate-700 ring-1 ring-slate-100">
+            Sample portal login:{" "}
+            <strong>{samplePortal.username}</strong> /{" "}
+            <strong>{SAMPLE_PORTAL_PASSWORD}</strong>
+          </p>
+        ) : null}
+        <p className="mt-3 text-sm text-slate-600">
+          Sample equipment still in this organization:{" "}
+          <span className="font-semibold">{sampleEquipment}</span>
+        </p>
+        {searchParams?.sampleCleared ? (
+          <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-sm text-emerald-800 ring-1 ring-emerald-200">
+            Cleared sample data ({searchParams.sampleCleared}). Records you
+            added yourself were kept.
+          </p>
+        ) : null}
+        {searchParams?.sampleError ? (
+          <p className="mt-3 rounded-lg bg-rose-50 px-3 py-2 text-sm text-rose-700 ring-1 ring-rose-200">
+            {searchParams.sampleError}
+          </p>
+        ) : null}
+        <form action={clearSample} className="mt-4 space-y-3">
+          <label className="flex items-start gap-2 text-sm text-slate-700">
+            <input
+              type="checkbox"
+              name="confirm"
+              value="yes"
+              className="mt-0.5 h-4 w-4 rounded border-slate-300"
+              required
+            />
+            <span>Delete sample records only. Keep everything else.</span>
+          </label>
+          <button type="submit" className="btn-secondary">
+            Clear sample data
+          </button>
+        </form>
+      </div>
 
       <div className="mb-8">
         <OrgLogoForm hasLogo={hasLogo} />

@@ -2,7 +2,7 @@
 
 import { revalidatePath } from "next/cache";
 import { prisma } from "./prisma";
-import { requireStaffSession } from "./tenant";
+import { requireWritableStaffSession } from "./tenant";
 import { parseLimit, parseStepType } from "./pm";
 import { bestPmTemplate } from "./pm-procedures";
 import {
@@ -87,7 +87,7 @@ export async function savePmProcedureTemplate(
   formData: FormData
 ): Promise<PmProcedureActionResult<{ id: string }>> {
   try {
-    const { organizationId } = await requireStaffSession();
+    const { organizationId } = await requireWritableStaffSession();
     const name = clean(formData.get("name"), 160);
     if (!name) return { ok: false, error: "Name is required." };
     const deviceType = clean(formData.get("deviceType"), 120);
@@ -192,7 +192,7 @@ export async function deletePmProcedureTemplate(
   id: string
 ): Promise<PmProcedureActionResult<{ name: string }>> {
   try {
-    const { organizationId } = await requireStaffSession();
+    const { organizationId } = await requireWritableStaffSession();
     const existing = await prisma.pmProcedureTemplate.findFirst({
       where: { id, organizationId },
     });
@@ -227,7 +227,7 @@ export async function restoreStarterPmProcedures(): Promise<
   PmProcedureActionResult<{ created: number }>
 > {
   try {
-    const { organizationId } = await requireStaffSession();
+    const { organizationId } = await requireWritableStaffSession();
     await prisma.pmProcedureSeedDismissal.deleteMany({ where: { organizationId } });
     const summary = await ensureStarterPmProcedures(prisma, organizationId);
     revalidateProcedures();
@@ -252,7 +252,7 @@ export async function applyPmProcedureMatches(
   }>
 > {
   try {
-    const { organizationId } = await requireStaffSession();
+    const { organizationId } = await requireWritableStaffSession();
     const ids = Array.from(
       new Set(
         formData
@@ -332,7 +332,7 @@ export async function clearEquipmentPmTemplatePin(
   equipmentId: string
 ): Promise<PmProcedureActionResult<{ id: string }>> {
   try {
-    const { organizationId } = await requireStaffSession();
+    const { organizationId } = await requireWritableStaffSession();
     const existing = await prisma.equipment.findFirst({
       where: { id: equipmentId, organizationId },
       select: { id: true },

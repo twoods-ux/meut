@@ -1,6 +1,8 @@
 import { getServerSession } from "next-auth";
 import { NextRequest, NextResponse } from "next/server";
 import { authOptions } from "@/lib/auth";
+import { assertOrganizationWritable } from "@/lib/trial-guard";
+import { isTrialReadOnlyError, TRIAL_READ_ONLY_MESSAGE } from "@/lib/trial-policy";
 import {
   importEquipmentCsv,
   importFacilitiesCsv,
@@ -32,6 +34,7 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    await assertOrganizationWritable(organizationId);
     const form = await req.formData();
     const kind = String(form.get("kind") || "") as CsvImportKind;
     if (kind !== "facilities" && kind !== "equipment") {
@@ -62,6 +65,9 @@ export async function POST(req: NextRequest) {
       importedAt: new Date().toISOString(),
     });
   } catch (e) {
+    if (isTrialReadOnlyError(e)) {
+      return NextResponse.json({ error: TRIAL_READ_ONLY_MESSAGE }, { status: 403 });
+    }
     if (e instanceof ImportCsvError) {
       return NextResponse.json(
         { error: e.message, details: e.details ?? null },

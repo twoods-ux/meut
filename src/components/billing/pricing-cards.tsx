@@ -197,7 +197,7 @@ function PricingCardsInner({
                     ? "Subscribe"
                     : isLoggedIn
                       ? "Contact supervisor"
-                      : "Start free signup"}
+                      : "Start 14-day trial"}
               </button>
             </div>
           );
