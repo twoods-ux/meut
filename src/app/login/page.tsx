@@ -84,7 +84,6 @@ function LoginForm() {
               required
               autoFocus
               autoComplete="username"
-              defaultValue="supervisor"
             />
           </div>
           <div>
@@ -109,7 +108,6 @@ function LoginForm() {
               type={showPassword ? "text" : "password"}
               required
               autoComplete="current-password"
-              defaultValue="password"
             />
           </div>
           {error ? (
