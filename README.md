@@ -36,15 +36,23 @@ Postgres is required (`DATABASE_URL`). See `docker-compose.yml` and `docs/RAILWA
 
 Open http://localhost:3000
 
-### Demo logins
+### Local development accounts
 
-| Username       | Password   | Role       | Organization / scope              |
-|----------------|------------|------------|-----------------------------------|
-| `supervisor`   | `password` | SUPERVISOR | MEUT Demo                         |
-| `tech`         | `password` | TECH       | MEUT Demo                         |
-| `alex`         | `password` | TECH       | MEUT Demo                         |
-| `customer`     | `password` | CUSTOMER   | Demo General Hospital (read-only) |
-| `acme_admin`   | `password` | SUPERVISOR | Acme Clinical                     |
+`npm run db:seed` creates sample accounts for **local development only**. It refuses to run without
+`MEUT_CREATOR_PASSWORD` (14+ characters) and `MEUT_SEED_PASSWORD` (10+ characters), and it refuses to run
+against a database that already has organizations unless `MEUT_SEED_CONFIRM_WIPE=yes`. Seeding deletes all data.
+
+| Username       | Role       | Organization / scope              |
+|----------------|------------|-----------------------------------|
+| `supervisor`   | SUPERVISOR | MEUT Demo                         |
+| `tech`         | TECH       | MEUT Demo                         |
+| `alex`         | TECH       | MEUT Demo                         |
+| `customer`     | CUSTOMER   | Demo General Hospital (read-only) |
+| `acme_admin`   | SUPERVISOR | Acme Clinical                     |
+| `tw`           | SUPERVISOR | MEUT Demo (creator)               |
+
+All seeded accounts use `MEUT_SEED_PASSWORD`, except `tw`, which uses `MEUT_CREATOR_PASSWORD`.
+Never seed a production database.
 
 Customer portal: `/portal` (inventory + work orders for that facility only).
 
@@ -81,7 +89,7 @@ npm run import:mdb -- --mdb "C:\path\to\HarvestCEMSdata.mdb"
 
 Default path (this repo): `../data/HarvestCEMSdata.mdb`
 
-Optional: `--skip-license` bypasses the facility-cap check (admin only). Demo users `supervisor` / `tech` remain available (`password`).
+Optional: `--skip-license` bypasses the facility-cap check (admin only). The import no longer creates demo users or sets default passwords; supervisors set passwords in Technicians / Users.
 
 ## Modules
 

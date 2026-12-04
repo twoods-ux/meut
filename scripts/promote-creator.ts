@@ -22,9 +22,14 @@ async function main() {
   });
   console.log(`Promoted org ${org.name} (${org.slug}) → CREATOR`);
 
-  const plain = process.env.MEUT_CREATOR_PASSWORD || 'Meut-6lk8pW698NYp!';
+  const plain = process.env.MEUT_CREATOR_PASSWORD;
+  if (!plain || plain.length < 14) {
+    throw new Error(
+      "MEUT_CREATOR_PASSWORD must be set (at least 14 characters). No built-in default exists."
+    );
+  }
   const hash = await bcrypt.hash(plain, 10);
-  console.log("Using creator password from MEUT_CREATOR_PASSWORD or built-in strong default");
+  console.log("Using creator password from MEUT_CREATOR_PASSWORD");
   const existing = await prisma.user.findUnique({ where: { username: "tw" } });
   if (existing) {
     await prisma.user.update({
@@ -55,7 +60,7 @@ async function main() {
         jobTitle: "Creator",
       },
     });
-    console.log("Created user tw / password (SUPERVISOR) on creator org");
+    console.log("Created user tw (SUPERVISOR) on creator org");
   }
 }
 

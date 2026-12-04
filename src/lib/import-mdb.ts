@@ -5,6 +5,7 @@
 import { execFileSync } from "child_process";
 import { existsSync } from "fs";
 import bcrypt from "bcryptjs";
+import { randomBytes } from "crypto";
 import { PrismaClient } from "@prisma/client";
 import { prisma as defaultPrisma } from "./prisma";
 import {
@@ -256,8 +257,6 @@ export async function importMdb(
     );
   }
 
-  const defaultHash = await bcrypt.hash("password", 10);
-
   const hospitals = hospitalsPreview;
   log(`Hospitals: ${hospitals.length}`);
   const hospMap = new Map<string, string>();
@@ -344,7 +343,7 @@ export async function importMdb(
     const plain =
       t.Password && t.Password.length >= 1 && t.Password.length <= 20
         ? t.Password
-        : "password";
+        : randomBytes(32).toString("hex"); // unknown password; a supervisor sets a real one
     const passwordHash = await bcrypt.hash(plain, 10);
     const byTech = await prisma.user.findFirst({
       where: { organizationId, techId },
@@ -365,7 +364,7 @@ export async function importMdb(
           phone: t.WorkPhone || t.HomePhone || null,
           email: t.HomeEmail || null,
           jobTitle: t.JobTitle || null,
-          passwordHash,
+          // passwordHash intentionally not touched: re-importing must never reset a password
         },
       });
     } else {
@@ -391,29 +390,6 @@ export async function importMdb(
     }
     techMap.set(techId, rec.id);
     log(`  tech ${techId} -> ${rec.username}`);
-  }
-
-  for (const u of [
-    {
-      username: "supervisor",
-      name: "Supervisor",
-      role: "SUPERVISOR",
-      techId: "SUP",
-    },
-    { username: "tech", name: "Demo Tech", role: "TECH", techId: "DEM" },
-  ]) {
-    const existingDemo = await prisma.user.findUnique({
-      where: { username: u.username },
-    });
-    if (existingDemo && existingDemo.organizationId !== organizationId) {
-      // Leave other-tenant usernames alone
-      continue;
-    }
-    await prisma.user.upsert({
-      where: { username: u.username },
-      create: { ...u, organizationId, passwordHash: defaultHash },
-      update: { passwordHash: defaultHash, active: true, organizationId },
-    });
   }
 
   const equipment = rowsAsObjects(mdbPath, "tblEQUIPMENT", limit);

@@ -88,7 +88,6 @@ function LoginForm() {
               required
               autoFocus
               autoComplete="username"
-              defaultValue="supervisor"
             />
           </div>
           <div>
@@ -113,7 +112,6 @@ function LoginForm() {
               type={showPassword ? "text" : "password"}
               required
               autoComplete="current-password"
-              defaultValue="password"
             />
           </div>
           {error ? (
@@ -129,12 +127,6 @@ function LoginForm() {
             {loading ? "Signing in…" : "Log In"}
           </button>
         </form>
-        <div className="mt-6 rounded-xl bg-slate-50 px-3 py-2.5 text-center text-xs text-slate-500 ring-1 ring-slate-100">
-          Demo: <strong className="text-slate-700">supervisor</strong> /{" "}
-          <strong className="text-slate-700">tech</strong> /{" "}
-          <strong className="text-slate-700">customer</strong> — password{" "}
-          <strong className="text-slate-700">password</strong>
-        </div>
         <p className="mt-4 text-center text-xs text-slate-400">
           New customer?{" "}
           <Link
