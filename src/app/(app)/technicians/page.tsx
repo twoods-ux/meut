@@ -8,6 +8,10 @@ import {
 } from "@/lib/actions";
 import { FacilityCheckboxList } from "@/components/facility-checkbox-list";
 import { formatFacilityList } from "@/lib/customer-facilities";
+import {
+  mayAddCustomerPortalUsers,
+  roleCanHoldPortalUserFlag,
+} from "@/lib/staff-permissions";
 import { getLicenseState } from "@/lib/license-server";
 import { SEAT_UPGRADE_MESSAGE } from "@/lib/license";
 import Link from "next/link";
@@ -42,6 +46,12 @@ export default async function TechniciansPage({
     }),
     getLicenseState(organizationId),
   ]);
+
+  const viewer = users.find((user) => user.id === viewerId);
+  const allowPortalUsers = mayAddCustomerPortalUsers({
+    role: viewer?.role,
+    canAddPortalUsers: viewer?.canAddPortalUsers,
+  });
 
   const errorMessage = searchParams.error?.trim() || "";
   const createdCustomer = searchParams.created === "customer";
@@ -168,12 +178,14 @@ export default async function TechniciansPage({
         </fieldset>
       </form>
 
+      {allowPortalUsers ? (
       <form action={createCustomerUserAction} className="card mb-8 space-y-3">
         <h2 className="font-semibold">Add Customer Portal User</h2>
         <p className="text-sm text-slate-500">
           Creates a portal login for a facility contact. They can view inventory,
           work orders, and completed reports for every facility you check, and
-          request CM work orders. Counts toward seat limit. Supervisors only.
+          request CM work orders. Counts toward seat limit. Supervisors, or a
+          staff user allowed to add portal users.
         </p>
         {!license.canAddUser && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -250,6 +262,7 @@ export default async function TechniciansPage({
           </p>
         )}
       </form>
+      ) : null}
 
       <div className="table-wrap">
         <table className="data-table">
@@ -309,6 +322,22 @@ export default async function TechniciansPage({
                       </label>
                       {u.id === viewerId ? (
                         <input type="hidden" name="active" value="true" />
+                      ) : null}
+                      {roleCanHoldPortalUserFlag(u.role) ? (
+                        <>
+                          <input type="hidden" name="portalFlagIncluded" value="1" />
+                          <label
+                            className="flex items-center gap-1 text-xs text-slate-600"
+                            title="Lets this staff user add customer portal users. No other supervisor access."
+                          >
+                            <input
+                              type="checkbox"
+                              name="canAddPortalUsers"
+                              defaultChecked={u.canAddPortalUsers}
+                            />
+                            Add portal users
+                          </label>
+                        </>
                       ) : null}
                       <input
                         className="input !w-44 !py-1 text-xs"

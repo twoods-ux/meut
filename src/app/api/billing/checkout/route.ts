@@ -11,6 +11,7 @@ import {
 import { getOrCreateStripeCustomer } from "@/lib/billing-sync";
 import { getAppUrl, getStripe } from "@/lib/stripe";
 import { prisma } from "@/lib/prisma";
+import { mayManageBilling } from "@/lib/staff-permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -54,7 +55,6 @@ export async function POST(req: NextRequest) {
     }
 
     const session = await getServerSession(authOptions);
-    const role = session?.user?.role;
     const sessionOrgId = session?.user?.organizationId;
 
     let organizationId: string | null =
@@ -63,7 +63,12 @@ export async function POST(req: NextRequest) {
 
     // Authenticated path: supervisors only (or tech blocked)
     if (session?.user?.id) {
-      if (role !== "SUPERVISOR") {
+      if (
+        !mayManageBilling({
+          role: session.user.role,
+          canAddPortalUsers: session.user.canAddPortalUsers,
+        })
+      ) {
         return NextResponse.json(
           { error: "Only supervisors can manage billing" },
           { status: 403 }

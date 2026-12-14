@@ -64,6 +64,7 @@ export const authOptions: NextAuthOptions = {
           name: user.name,
           email: user.email ?? undefined,
           role: user.role,
+          canAddPortalUsers: user.canAddPortalUsers === true,
           username: user.username,
           techId: user.techId ?? undefined,
           hospitalId: facilityIds[0] ?? user.hospitalId ?? undefined,
@@ -85,6 +86,7 @@ export const authOptions: NextAuthOptions = {
           select: {
             active: true,
             role: true,
+            canAddPortalUsers: true,
             hospitalId: true,
             organizationId: true,
             organization: { select: { active: true } },
@@ -100,6 +102,7 @@ export const authOptions: NextAuthOptions = {
         // Facility edits and role changes apply on the next request.
         const facilityIds = await facilityIdsForLoginUser(current);
         token.role = current.role;
+        token.canAddPortalUsers = current.canAddPortalUsers === true;
         token.facilityIds = facilityIds;
         if (current.role === "CUSTOMER") {
           token.hospitalId = facilityIds[0];
@@ -110,6 +113,7 @@ export const authOptions: NextAuthOptions = {
       if (user) {
         const u = user as {
           role?: string;
+          canAddPortalUsers?: boolean;
           username?: string;
           techId?: string;
           hospitalId?: string;
@@ -119,6 +123,7 @@ export const authOptions: NextAuthOptions = {
           organizationSlug?: string;
         };
         token.role = u.role;
+        token.canAddPortalUsers = u.canAddPortalUsers === true;
         token.username = u.username;
         token.techId = u.techId;
         token.hospitalId = u.hospitalId;
@@ -136,6 +141,7 @@ export const authOptions: NextAuthOptions = {
       if (session.user) {
         session.user.id = token.sub;
         session.user.role = token.role as string;
+        session.user.canAddPortalUsers = token.canAddPortalUsers === true;
         session.user.username = token.username as string;
         session.user.techId = token.techId as string;
         session.user.hospitalId = token.hospitalId as string | undefined;

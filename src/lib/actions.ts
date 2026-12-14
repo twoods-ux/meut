@@ -24,6 +24,19 @@ import {
   facilityLinksForRole,
   uniqueFacilityIds,
 } from "./customer-facilities";
+import {
+  ADD_PORTAL_USER_DENIED,
+  NEW_CUSTOMER_PORTAL_USER,
+  mayAddCustomerPortalUsers,
+  mayAddStaffUsers,
+  mayChangePlan,
+  mayChangeUserAccess,
+  mayClearSampleData,
+  mayEditCustomerFacilities,
+  mayEditUsers,
+  portalFlagUpdate,
+  type StaffActor,
+} from "./staff-permissions";
 import { claimCheckoutSessionForOrg } from "./billing-sync";
 import { headers } from "next/headers";
 import {
@@ -282,6 +295,19 @@ function redirectTechnicians(opts: {
 
 const MIN_STAFF_PASSWORD_LENGTH = 10;
 
+/** Role and portal-user flag for this request. Inactive or missing users cannot act. */
+async function loadStaffActor(
+  userId: string,
+  organizationId: string
+): Promise<StaffActor | null> {
+  const actor = await prisma.user.findFirst({
+    where: { id: userId, organizationId },
+    select: { role: true, canAddPortalUsers: true, active: true },
+  });
+  if (!actor?.active) return null;
+  return { role: actor.role, canAddPortalUsers: actor.canAddPortalUsers };
+}
+
 async function orderedHospitalsInOrg(organizationId: string, ids: string[]) {
   const unique = uniqueFacilityIds(ids);
   if (unique.length === 0) {
@@ -328,8 +354,9 @@ async function syncUserFacilityLinks(
 }
 
 export async function createTechnician(formData: FormData) {
-  const { organizationId, role: actorRole } = await requireWritableStaffSession();
-  if (actorRole !== "SUPERVISOR") {
+  const { organizationId, userId } = await requireWritableStaffSession();
+  const actor = await loadStaffActor(userId, organizationId);
+  if (!actor || !mayAddStaffUsers(actor)) {
     throw new Error("Only supervisors can add staff users");
   }
   await assertCanAddUser(organizationId);
@@ -355,6 +382,7 @@ export async function createTechnician(formData: FormData) {
       techId: techId || undefined,
       passwordHash: await bcrypt.hash(password, 10),
       role,
+      canAddPortalUsers: false,
       initials: String(formData.get("initials") || "") || null,
       jobTitle: String(formData.get("jobTitle") || "") || null,
     },
@@ -363,18 +391,21 @@ export async function createTechnician(formData: FormData) {
 }
 
 /**
- * Supervisor creates a customer portal user linked to one or more hospitals.
+ * Supervisor, or a staff user with canAddPortalUsers, creates a customer portal
+ * user linked to one or more hospitals in this organization.
  * Returns a result instead of throwing so production does not show Application error.
+ * The flag is read from the user row on this request, not from a cached login.
  */
 export async function createCustomerUser(
   formData: FormData
 ): Promise<FormActionResult> {
   try {
-    const { organizationId, role: actorRole } = await requireWritableStaffSession();
-    if (actorRole !== "SUPERVISOR") {
+    const { organizationId, userId } = await requireWritableStaffSession();
+    const actor = await loadStaffActor(userId, organizationId);
+    if (!actor || !mayAddCustomerPortalUsers(actor)) {
       return {
         ok: false,
-        error: "Only supervisors can add customer portal users",
+        error: ADD_PORTAL_USER_DENIED,
       };
     }
 
@@ -434,7 +465,8 @@ export async function createCustomerUser(
           username,
           name,
           passwordHash,
-          role: "CUSTOMER",
+          role: NEW_CUSTOMER_PORTAL_USER.role,
+          canAddPortalUsers: NEW_CUSTOMER_PORTAL_USER.canAddPortalUsers,
           hospitalId: facilityIds[0],
           jobTitle:
             String(formData.get("jobTitle") || "Facility Contact").trim() ||
@@ -481,10 +513,11 @@ export async function createCustomerUserAction(formData: FormData) {
 
 /** Supervisor replaces the facilities assigned to one customer portal user. */
 export async function updateCustomerFacilitiesAction(formData: FormData) {
-  const { organizationId, role: actorRole } = await requireWritableStaffSession();
+  const { organizationId, userId } = await requireWritableStaffSession();
+  const actor = await loadStaffActor(userId, organizationId);
 
   async function apply(): Promise<{ error?: string; updated?: string }> {
-    if (actorRole !== "SUPERVISOR") {
+    if (!actor || !mayEditCustomerFacilities(actor)) {
       return { error: "Only supervisors can edit customer facilities" };
     }
     const id = String(formData.get("id") || "");
@@ -532,10 +565,11 @@ export async function updateCustomerFacilitiesAction(formData: FormData) {
  * Used by the Technicians / Users table. Never reveals or logs passwords.
  */
 export async function updateUserAccessAction(formData: FormData) {
-  const { organizationId, userId, role: actorRole } = await requireWritableStaffSession();
+  const { organizationId, userId } = await requireWritableStaffSession();
+  const actor = await loadStaffActor(userId, organizationId);
 
   async function apply(): Promise<{ error?: string; updated?: string }> {
-    if (actorRole !== "SUPERVISOR") {
+    if (!actor || !mayChangeUserAccess(actor)) {
       return { error: "Only supervisors can change user access" };
     }
     const id = String(formData.get("id") || "");
@@ -575,9 +609,19 @@ export async function updateUserAccessAction(formData: FormData) {
         return { error: actionErrorMessage(e, "Seat limit reached. Upgrade your plan.") };
       }
     }
-    const data: { active: boolean; passwordHash?: string } = {
+    const data: {
+      active: boolean;
+      passwordHash?: string;
+      canAddPortalUsers?: boolean;
+    } = {
       active: wantActive,
     };
+    const nextFlag = portalFlagUpdate(
+      target.role,
+      formData.get("portalFlagIncluded"),
+      formData.get("canAddPortalUsers")
+    );
+    if (nextFlag !== undefined) data.canAddPortalUsers = nextFlag;
     if (newPassword) data.passwordHash = await bcrypt.hash(newPassword, 10);
     await prisma.user.update({ where: { id: target.id }, data });
     revalidatePath("/technicians");
@@ -590,8 +634,9 @@ export async function updateUserAccessAction(formData: FormData) {
 }
 
 export async function updateTechnician(id: string, formData: FormData) {
-  const { organizationId, role: actorRole } = await requireWritableStaffSession();
-  if (actorRole !== "SUPERVISOR") {
+  const { organizationId, userId } = await requireWritableStaffSession();
+  const actor = await loadStaffActor(userId, organizationId);
+  if (!actor || !mayEditUsers(actor)) {
     throw new Error("Only supervisors can edit users");
   }
   const existing = await prisma.user.findFirst({
@@ -1777,8 +1822,9 @@ export async function createContract(formData: FormData) {
 }
 
 export async function updateLicenseTier(formData: FormData) {
-  const { organizationId, role } = await requireWritableStaffSession();
-  if (role !== "SUPERVISOR") {
+  const { organizationId, userId } = await requireWritableStaffSession();
+  const actor = await loadStaffActor(userId, organizationId);
+  if (!actor || !mayChangePlan(actor)) {
     throw new Error("Only supervisors can change the MEUT plan");
   }
   const tier = String(formData.get("tier") || "").trim();
@@ -1953,7 +1999,8 @@ export async function clearOrganizationSampleData(): Promise<
 > {
   try {
     const session = await requireWritableStaffSession();
-    if (session.role !== "SUPERVISOR") {
+    const actor = await loadStaffActor(session.userId, session.organizationId);
+    if (!actor || !mayClearSampleData(actor)) {
       return { ok: false, error: "Only supervisors can clear sample data" };
     }
     const removed = await clearSampleData(prisma, session.organizationId);

@@ -61,6 +61,19 @@ Set `MEUT_RUN_LOCKDOWN=dry` on the web service and redeploy to print a report in
 then `MEUT_RUN_LOCKDOWN=apply` to apply. Optionally set `MEUT_NEW_TW_PASSWORD` (14+ characters) with `apply` to
 rotate the `tw` password. Remove all three variables immediately after the run.
 
+## Grant “add portal users” without supervisor access
+
+`User.canAddPortalUsers` lets one staff user add customer portal users and nothing else.
+A supervisor can turn it on from Technicians → that user’s Access checkbox (“Add portal users”).
+That takes effect on the next request; the user does not need to sign in again.
+
+There is no database shell from outside Railway. To set it at boot instead, set
+`MEUT_GRANT_PORTAL_USERS` to a comma-separated username list (for example `rb`) and redeploy.
+Boot runs `scripts/grant-portal-user-permission.ts --apply` only when that variable is set.
+The script never changes a password. It is safe to run again. Remove the variable after the
+log shows the flag was set. A manual dry run (no writes) is
+`npx tsx scripts/grant-portal-user-permission.ts rb`.
+
 ## Local Postgres (optional)
 
 SQLite `prisma/dev.db` is left on disk for reference only; the Prisma schema is **postgresql** only.
