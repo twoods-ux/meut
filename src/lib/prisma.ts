@@ -90,6 +90,10 @@ async function organizationIdForRow(
     case "User":
       return (await base.user.findUnique({ where: { id }, select: { organizationId: true } }))
         ?.organizationId ?? null;
+    case "UserFacility":
+      return (
+        await base.userFacility.findUnique({ where: { id }, select: { organizationId: true } })
+      )?.organizationId ?? null;
     case "Hospital":
       return (await base.hospital.findUnique({ where: { id }, select: { organizationId: true } }))
         ?.organizationId ?? null;

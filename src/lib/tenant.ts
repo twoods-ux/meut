@@ -1,8 +1,17 @@
+import { cache } from "react";
 import { getServerSession } from "next-auth";
-import { Prisma } from "@prisma/client";
 import { authOptions } from "./auth";
 import { prisma } from "./prisma";
 import { assertOrganizationWritable } from "./trial-guard";
+import {
+  customerFacilityIdsFromAssignments,
+  type FacilityRef,
+} from "./customer-facilities";
+
+export {
+  customerFacilitiesEquipmentWhere,
+  customerFacilityEquipmentWhere,
+} from "./customer-facilities";
 
 export type OrgSession = {
   userId: string;
@@ -12,6 +21,7 @@ export type OrgSession = {
   name?: string | null;
   organizationName?: string;
   hospitalId?: string | null;
+  facilityIds: string[];
 };
 
 /** Require authenticated session with organizationId (tenant scope). */
@@ -29,6 +39,7 @@ export async function requireOrgSession(): Promise<OrgSession> {
     name: user.name,
     organizationName: user.organizationName,
     hospitalId: user.hospitalId ?? null,
+    facilityIds: user.facilityIds ?? [],
   };
 }
 
@@ -48,27 +59,33 @@ export async function requireWritableStaffSession(): Promise<OrgSession> {
   return session;
 }
 
+export type CustomerPortalSession = OrgSession & {
+  hospitalId: string;
+  facilityIds: string[];
+};
+
 /** Customer session that may change data. Expired unpaid trials throw. */
-export async function requireWritableCustomerSession(): Promise<
-  OrgSession & { hospitalId: string }
-> {
+export async function requireWritableCustomerSession(): Promise<CustomerPortalSession> {
   const session = await requireCustomerSession();
   await assertOrganizationWritable(session.organizationId);
   return session;
 }
 
-/** Customer portal session — must have hospital scope. */
-export async function requireCustomerSession(): Promise<
-  OrgSession & { hospitalId: string }
-> {
+/** Customer portal session — must have at least one facility. */
+export async function requireCustomerSession(): Promise<CustomerPortalSession> {
   const session = await requireOrgSession();
   if (session.role !== "CUSTOMER") {
     throw new Error("Customer portal access only");
   }
-  if (!session.hospitalId) {
+  const facilityIds = customerFacilityIdsFromAssignments(
+    session.role,
+    session.facilityIds,
+    session.hospitalId
+  );
+  if (facilityIds.length === 0) {
     throw new Error("Customer account is not linked to a facility");
   }
-  return { ...session, hospitalId: session.hospitalId };
+  return { ...session, hospitalId: facilityIds[0], facilityIds };
 }
 
 export function isCustomer(role?: string | null): boolean {
@@ -86,43 +103,36 @@ export function slugifyOrgName(name: string): string {
   return base || "org";
 }
 
-export type CustomerFacility = {
-  id: string;
-  hospId: string;
-  name: string;
-};
+export type CustomerFacility = FacilityRef & { name: string };
 
 /** Resolve customer's hospital (id + MediMizer facility code). */
 export async function resolveCustomerFacility(
   organizationId: string,
   hospitalId: string
 ): Promise<CustomerFacility | null> {
-  const hospital = await prisma.hospital.findFirst({
-    where: { id: hospitalId, organizationId },
-    select: { id: true, hospId: true, name: true },
-  });
-  if (!hospital) return null;
-  return hospital;
+  const hospitals = await resolveCustomerFacilities(organizationId, [hospitalId]);
+  return hospitals[0] ?? null;
 }
 
-/**
- * Equipment scoped to a customer facility.
- * Matches hospitalId FK *or* hospId facility code (MediMizer imports often
- * leave hospitalId null while setting hospId). Never broader than that facility.
- */
-export function customerFacilityEquipmentWhere(
+/** Assigned facilities in this organization only, ordered by name. */
+export async function resolveCustomerFacilities(
   organizationId: string,
-  facility: { id: string; hospId: string },
-  extra?: Prisma.EquipmentWhereInput
-): Prisma.EquipmentWhereInput {
-  const facilityOr: Prisma.EquipmentWhereInput = {
-    OR: [{ hospitalId: facility.id }, { hospId: facility.hospId }],
-  };
-  if (!extra || Object.keys(extra).length === 0) {
-    return { organizationId, ...facilityOr };
-  }
-  return {
-    organizationId,
-    AND: [facilityOr, extra],
-  };
+  facilityIds: string[]
+): Promise<CustomerFacility[]> {
+  if (facilityIds.length === 0) return [];
+  return prisma.hospital.findMany({
+    where: { organizationId, id: { in: facilityIds } },
+    select: { id: true, hospId: true, name: true },
+    orderBy: { name: "asc" },
+  });
 }
+
+/** Session plus the hospitals this customer is allowed to see. Deduped per request. */
+export const loadCustomerPortal = cache(async () => {
+  const session = await requireCustomerSession();
+  const facilities = await resolveCustomerFacilities(
+    session.organizationId,
+    session.facilityIds
+  );
+  return { ...session, facilities };
+});

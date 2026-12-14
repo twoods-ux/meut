@@ -238,7 +238,7 @@ export async function seedSampleData(
   }
 
   const portalHospital = facilities[0];
-  await db.user.create({
+  const portalUser = await db.user.create({
     data: {
       organizationId,
       username: samplePortalUsername(slug),
@@ -250,6 +250,13 @@ export async function seedSampleData(
       jobTitle: "Sample facility contact",
       active: true,
       isSample: true,
+    },
+  });
+  await db.userFacility.create({
+    data: {
+      organizationId,
+      userId: portalUser.id,
+      hospitalId: portalHospital.id,
     },
   });
 

@@ -2,28 +2,56 @@ import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { PageHeader, EmptyState } from "@/components/ui";
 import { createCustomerCmWorkOrderAction } from "@/lib/actions";
+import { loadCustomerPortal } from "@/lib/tenant";
 import {
-  requireCustomerSession,
-  resolveCustomerFacility,
-  customerFacilityEquipmentWhere,
-} from "@/lib/tenant";
+  assignedFacilityForEquipment,
+  customerFacilitiesEquipmentWhere,
+  customerScopeLabel,
+  selectPortalFacilities,
+} from "@/lib/customer-facilities";
 
 export const dynamic = "force-dynamic";
 
 export default async function CustomerNewCmPage({
   searchParams,
 }: {
-  searchParams: { equipmentId?: string; error?: string };
+  searchParams: { equipmentId?: string; facility?: string; error?: string };
 }) {
-  const { organizationId, hospitalId } = await requireCustomerSession();
+  const { organizationId, facilities } = await loadCustomerPortal();
   const errorMessage = searchParams.error?.trim() || "";
+  const selection = selectPortalFacilities(facilities, searchParams.facility);
 
-  const facility = await resolveCustomerFacility(organizationId, hospitalId);
-  const facilityName = facility?.name || "your facility";
+  let activeFacility =
+    facilities.length === 1
+      ? facilities[0]
+      : selection.facilities.length === 1
+        ? selection.facilities[0]
+        : null;
 
-  const equipment = facility
+  if (
+    !activeFacility &&
+    !selection.refused &&
+    facilities.length > 1 &&
+    searchParams.equipmentId
+  ) {
+    const hinted = await prisma.equipment.findFirst({
+      where: customerFacilitiesEquipmentWhere(organizationId, facilities, {
+        id: searchParams.equipmentId,
+      }),
+      select: { hospitalId: true, hospId: true },
+    });
+    if (hinted) {
+      activeFacility = assignedFacilityForEquipment(hinted, facilities) ?? null;
+    }
+  }
+
+  const facilityName =
+    activeFacility?.name ??
+    (selection.refused ? "Unavailable facility" : customerScopeLabel(facilities));
+
+  const equipment = activeFacility
     ? await prisma.equipment.findMany({
-        where: customerFacilityEquipmentWhere(organizationId, facility, {
+        where: customerFacilitiesEquipmentWhere(organizationId, [activeFacility], {
           status: "ACTIVE",
         }),
         orderBy: { controlNum: "asc" },
@@ -43,7 +71,7 @@ export default async function CustomerNewCmPage({
     <div>
       <PageHeader
         title="Request CM work order"
-        subtitle={`Facility: ${facilityName}`}
+        subtitle={activeFacility ? `Facility: ${facilityName}` : facilityName}
         actions={
           <Link href="/portal/work-orders" className="btn-secondary">
             Back
@@ -61,7 +89,50 @@ export default async function CustomerNewCmPage({
         </div>
       ) : null}
 
-      {equipment.length === 0 ? (
+      {selection.refused && facilities.length > 1 ? (
+        <div
+          role="alert"
+          className="mb-6 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          That facility is not on your account.
+        </div>
+      ) : null}
+
+      {facilities.length > 1 ? (
+        <form method="get" className="card mb-4 max-w-2xl space-y-3">
+          <div>
+            <label className="label" htmlFor="facility">
+              Facility *
+            </label>
+            <select
+              className="input"
+              id="facility"
+              name="facility"
+              required
+              defaultValue={activeFacility?.id || ""}
+            >
+              <option value="" disabled>
+                Select a facility…
+              </option>
+              {facilities.map((facility) => (
+                <option key={facility.id} value={facility.id}>
+                  {facility.name} ({facility.hospId})
+                </option>
+              ))}
+            </select>
+          </div>
+          {searchParams.equipmentId ? (
+            <input type="hidden" name="equipmentId" value={searchParams.equipmentId} />
+          ) : null}
+          <button type="submit" className="btn-secondary">
+            Show equipment
+          </button>
+        </form>
+      ) : null}
+
+      {!activeFacility ? (
+        <EmptyState message="Choose a facility to request service for its equipment." />
+      ) : equipment.length === 0 ? (
         <EmptyState
           message={`No active equipment at ${facilityName} to request service for.`}
         />
@@ -70,6 +141,7 @@ export default async function CustomerNewCmPage({
           action={createCustomerCmWorkOrderAction}
           className="card max-w-2xl space-y-4"
         >
+          <input type="hidden" name="facilityId" value={activeFacility.id} />
           <p className="text-sm text-slate-600">
             Submit corrective maintenance for equipment at{" "}
             <span className="font-semibold text-slate-900">{facilityName}</span>.

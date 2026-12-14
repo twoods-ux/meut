@@ -1,40 +1,36 @@
 import { prisma } from "@/lib/prisma";
+import { loadCustomerPortal } from "@/lib/tenant";
 import {
-  requireCustomerSession,
-  resolveCustomerFacility,
-  customerFacilityEquipmentWhere,
-} from "@/lib/tenant";
+  customerFacilitiesEquipmentWhere,
+  equipmentFacilityLabel,
+  portalFilterLabel,
+  selectPortalFacilities,
+  withPortalQuery,
+} from "@/lib/customer-facilities";
 import { PrintHeader, PrintToolbar } from "@/components/print-header";
 import { formatDate } from "@/lib/utils";
 import { Prisma } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
 
+const PRINT_TAKE = 1000;
+
 export default async function CustomerReportsPrintPage({
   searchParams,
 }: {
-  searchParams: { type?: string; from?: string; to?: string };
+  searchParams: { type?: string; from?: string; to?: string; facility?: string };
 }) {
-  const { organizationId, hospitalId, organizationName } =
-    await requireCustomerSession();
+  const { organizationId, facilities, organizationName } = await loadCustomerPortal();
   const typeFilter = searchParams.type || "ALL";
   const from = searchParams.from?.trim() || "";
   const to = searchParams.to?.trim() || "";
-
-  const [facility, orgBrand] = await Promise.all([
-    resolveCustomerFacility(organizationId, hospitalId),
-    prisma.organization.findUnique({
-      where: { id: organizationId },
-      select: { logoDataUrl: true },
-    }),
-  ]);
+  const selection = selectPortalFacilities(facilities, searchParams.facility);
+  const scopeLabel = portalFilterLabel(facilities, selection);
 
   const where: Prisma.WorkOrderWhereInput = {
     organizationId,
     status: "CLOSED",
-    equipment: facility
-      ? customerFacilityEquipmentWhere(organizationId, facility)
-      : { hospitalId },
+    equipment: customerFacilitiesEquipmentWhere(organizationId, selection.facilities),
   };
   if (typeFilter === "CM" || typeFilter === "PM") {
     where.type = typeFilter;
@@ -60,22 +56,37 @@ export default async function CustomerReportsPrintPage({
     }
   }
 
-  const wos = await prisma.workOrder.findMany({
-    where,
-    include: { equipment: true, assignedTech: true, closedBy: true },
-    orderBy: { dateClosed: "desc" },
-    take: 500,
-  });
+  const [orgBrand, total, wos] = await Promise.all([
+    prisma.organization.findUnique({
+      where: { id: organizationId },
+      select: { logoDataUrl: true },
+    }),
+    prisma.workOrder.count({ where }),
+    prisma.workOrder.findMany({
+      where,
+      include: {
+        equipment: { include: { hospital: { select: { name: true } } } },
+        assignedTech: true,
+        closedBy: true,
+      },
+      orderBy: { dateClosed: "desc" },
+      take: PRINT_TAKE,
+    }),
+  ]);
 
   const typeLabel =
     typeFilter === "CM" ? "CM" : typeFilter === "PM" ? "PM" : "CM + PM";
-  const datePart =
-    from || to ? ` · ${from || "…"} → ${to || "…"}` : "";
-  const backQs = new URLSearchParams();
-  if (typeFilter !== "ALL") backQs.set("type", typeFilter);
-  if (from) backQs.set("from", from);
-  if (to) backQs.set("to", to);
-  const backHref = `/portal/reports${backQs.toString() ? `?${backQs}` : ""}`;
+  const datePart = from || to ? ` · ${from || "…"} → ${to || "…"}` : "";
+  const truncated = total > wos.length;
+  const countLabel = truncated
+    ? `showing first ${wos.length} of ${total}`
+    : `${total} record(s)`;
+  const backHref = withPortalQuery("/portal/reports", {
+    type: typeFilter,
+    from,
+    to,
+    facility: selection.refused ? undefined : selection.filterId,
+  });
 
   const printLogoSrc = orgBrand?.logoDataUrl ? "/api/org/logo" : null;
   const org = organizationName || "Organization";
@@ -88,7 +99,7 @@ export default async function CustomerReportsPrintPage({
           organizationName={org}
           logoSrc={printLogoSrc}
           title="Completed CM / PM Reports"
-          subtitle={`${typeLabel} · ${facility?.name || "Facility"}${datePart} · ${wos.length} record(s)`}
+          subtitle={`${typeLabel} · ${scopeLabel}${datePart} · ${countLabel}`}
         />
         <div className="overflow-x-auto">
           <table className="data-table text-xs">
@@ -96,6 +107,7 @@ export default async function CustomerReportsPrintPage({
               <tr>
                 <th>WO</th>
                 <th>Type</th>
+                <th>Facility</th>
                 <th>Control #</th>
                 <th>Closed</th>
                 <th>Tech</th>
@@ -108,6 +120,7 @@ export default async function CustomerReportsPrintPage({
                 <tr key={wo.id}>
                   <td className="font-medium">{wo.woNumber}</td>
                   <td>{wo.type}</td>
+                  <td>{equipmentFacilityLabel(wo.equipment, facilities)}</td>
                   <td>{wo.controlNum || wo.equipment.controlNum}</td>
                   <td>{formatDate(wo.dateClosed)}</td>
                   <td>

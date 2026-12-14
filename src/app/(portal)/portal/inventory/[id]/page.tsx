@@ -3,11 +3,12 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { PageHeader, StatusBadge } from "@/components/ui";
 import { formatDate } from "@/lib/utils";
+import { loadCustomerPortal } from "@/lib/tenant";
 import {
-  requireCustomerSession,
-  resolveCustomerFacility,
-  customerFacilityEquipmentWhere,
-} from "@/lib/tenant";
+  assignedFacilityForEquipment,
+  customerFacilitiesEquipmentWhere,
+  equipmentFacilityLabel,
+} from "@/lib/customer-facilities";
 import { resolveRouteParams } from "@/lib/route-params";
 
 export const dynamic = "force-dynamic";
@@ -18,12 +19,11 @@ export default async function CustomerEquipmentDetailPage({
   params: { id: string };
 }) {
   const { id: routeId } = await resolveRouteParams(params);
-  const { organizationId, hospitalId } = await requireCustomerSession();
-  const facility = await resolveCustomerFacility(organizationId, hospitalId);
-  if (!facility) notFound();
+  const { organizationId, facilities } = await loadCustomerPortal();
+  if (facilities.length === 0) notFound();
 
   const equipment = await prisma.equipment.findFirst({
-    where: customerFacilityEquipmentWhere(organizationId, facility, {
+    where: customerFacilitiesEquipmentWhere(organizationId, facilities, {
       id: routeId,
     }),
     include: {
@@ -38,8 +38,11 @@ export default async function CustomerEquipmentDetailPage({
   });
   if (!equipment) notFound();
 
-  const facilityName =
-    equipment.hospital?.name || facility.name || "your facility";
+  const matched = assignedFacilityForEquipment(equipment, facilities);
+  const facilityName = equipmentFacilityLabel(equipment, facilities);
+  const requestHref = `/portal/work-orders/new?equipmentId=${equipment.id}${
+    matched ? `&facility=${matched.id}` : ""
+  }`;
 
   const fields: { label: string; value: string }[] = [
     { label: "Control #", value: equipment.controlNum },
@@ -78,10 +81,7 @@ export default async function CustomerEquipmentDetailPage({
         subtitle={`${facilityName} · equipment detail (view only)`}
         actions={
           <div className="flex flex-wrap gap-2">
-            <Link
-              href={`/portal/work-orders/new?equipmentId=${equipment.id}`}
-              className="btn-primary"
-            >
+            <Link href={requestHref} className="btn-primary">
               Request CM
             </Link>
             <Link href="/portal/inventory" className="btn-secondary">

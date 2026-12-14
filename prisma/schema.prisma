@@ -43,6 +43,7 @@ model Organization {
   updatedAt         DateTime  @updatedAt
 
   users                  User[]
+  userFacilities         UserFacility[]
   hospitals              Hospital[]
   departments            Department[]
   equipment              Equipment[]
@@ -58,7 +59,7 @@ model Organization {
 }
 
 /// Maps to tblTechnicians + login (Password/SecurityLevel/IsSupervisor).
-/// CUSTOMER = facility contact portal (read-only, scoped to one hospital).
+/// CUSTOMER = facility contact portal (read-only, scoped to assigned hospitals).
 model User {
   id             String   @id @default(cuid())
   organizationId String
@@ -69,7 +70,8 @@ model User {
   lastName       String?
   passwordHash   String
   role           String   @default("TECH") // SUPERVISOR | TECH | CUSTOMER
-  /// Facility scope for CUSTOMER users (one hospital in their org)
+  /// Legacy single-facility pointer. Portal scope is UserFacility; this stays
+  /// set to one assigned facility so older sessions and pre-backfill rows work.
   hospitalId     String?
   initials       String? // TechInitials
   securityLevel  Int? // SecurityLevel
@@ -86,6 +88,7 @@ model User {
 
   organization     Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   hospital         Hospital?        @relation(fields: [hospitalId], references: [id])
+  facilities       UserFacility[]
   assignedWos      WorkOrder[]      @relation("AssignedTech")
   closedWos        WorkOrder[]      @relation("ClosedByTech")
   openedWos        WorkOrder[]      @relation("OpenedBy")
@@ -93,6 +96,24 @@ model User {
 
   @@unique([organizationId, techId])
   @@index([organizationId])
+  @@index([hospitalId])
+}
+
+/// Hospitals a CUSTOMER portal login can see. Many facilities per user.
+model UserFacility {
+  id             String   @id @default(cuid())
+  organizationId String
+  userId         String
+  hospitalId     String
+  createdAt      DateTime @default(now())
+
+  organization Organization @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  user         User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  hospital     Hospital     @relation(fields: [hospitalId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, hospitalId])
+  @@index([organizationId])
+  @@index([userId])
   @@index([hospitalId])
 }
 
@@ -116,11 +137,12 @@ model Hospital {
   createdAt      DateTime @default(now())
   updatedAt      DateTime @updatedAt
 
-  organization Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
-  departments  Department[]
-  equipment    Equipment[]
-  contracts    ServiceContract[]
-  users        User[]
+  organization   Organization      @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  departments    Department[]
+  equipment      Equipment[]
+  contracts      ServiceContract[]
+  users          User[]
+  userFacilities UserFacility[]
 
   @@unique([organizationId, hospId])
   @@index([organizationId])

@@ -47,14 +47,14 @@ against a database that already has organizations unless `MEUT_SEED_CONFIRM_WIPE
 | `supervisor`   | SUPERVISOR | MEUT Demo                         |
 | `tech`         | TECH       | MEUT Demo                         |
 | `alex`         | TECH       | MEUT Demo                         |
-| `customer`     | CUSTOMER   | Demo General Hospital (read-only) |
+| `customer`     | CUSTOMER   | Demo General Hospital (read-only; more facilities can be assigned) |
 | `acme_admin`   | SUPERVISOR | Acme Clinical                     |
 | `tw`           | SUPERVISOR | MEUT Demo (creator)               |
 
 All seeded accounts use `MEUT_SEED_PASSWORD`, except `tw`, which uses `MEUT_CREATOR_PASSWORD`.
 Never seed a production database.
 
-Customer portal: `/portal` (inventory + work orders for that facility only).
+Customer portal: `/portal` (inventory, work orders, and reports for every facility assigned to that login).
 
 Sign up for a new tenant at `/signup`.
 
@@ -108,7 +108,7 @@ Optional: `--skip-license` bypasses the facility-cap check (admin only). The imp
 | Parts used, PM procedure tasks, risk scoring | Stubbed / not in MVP |
 | Printable WO forms | Stubbed |
 
-- **Customer portal** — facility contacts (`CUSTOMER`) view inventory & work orders for their hospital only
+- **Customer portal** — facility contacts (`CUSTOMER`) view inventory, work orders, and reports for every assigned facility
 ## Scripts
 
 | Command | Purpose |
