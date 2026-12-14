@@ -12,6 +12,7 @@ declare module "next-auth" {
       username?: string;
       techId?: string;
       hospitalId?: string;
+      facilityIds?: string[];
       organizationId?: string;
       organizationName?: string;
       organizationSlug?: string;
@@ -25,6 +26,7 @@ declare module "next-auth/jwt" {
     username?: string;
     techId?: string;
     hospitalId?: string;
+    facilityIds?: string[];
     organizationId?: string;
     organizationName?: string;
     organizationSlug?: string;

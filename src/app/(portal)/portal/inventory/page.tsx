@@ -1,11 +1,18 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { PageHeader, StatusBadge, EmptyState } from "@/components/ui";
+import { PortalPager } from "@/components/portal-pager";
+import { loadCustomerPortal } from "@/lib/tenant";
 import {
-  requireCustomerSession,
-  resolveCustomerFacility,
-  customerFacilityEquipmentWhere,
-} from "@/lib/tenant";
+  PORTAL_PAGE_SIZE,
+  clampPortalPage,
+  customerFacilitiesEquipmentWhere,
+  equipmentFacilityLabel,
+  parsePortalPage,
+  portalFilterLabel,
+  selectPortalFacilities,
+  withPortalQuery,
+} from "@/lib/customer-facilities";
 import { Search } from "lucide-react";
 import type { Prisma } from "@prisma/client";
 import { formatDate } from "@/lib/utils";
@@ -15,13 +22,13 @@ export const dynamic = "force-dynamic";
 export default async function CustomerInventoryPage({
   searchParams,
 }: {
-  searchParams: { q?: string; status?: string };
+  searchParams: { q?: string; status?: string; facility?: string; page?: string };
 }) {
-  const { organizationId, hospitalId } = await requireCustomerSession();
+  const { organizationId, facilities } = await loadCustomerPortal();
   const q = searchParams.q?.trim() || "";
   const statusFilter = searchParams.status || "ACTIVE";
-
-  const facility = await resolveCustomerFacility(organizationId, hospitalId);
+  const selection = selectPortalFacilities(facilities, searchParams.facility);
+  const scopeLabel = portalFilterLabel(facilities, selection);
 
   const extra: Prisma.EquipmentWhereInput = {};
   if (statusFilter === "ACTIVE") extra.status = "ACTIVE";
@@ -37,22 +44,44 @@ export default async function CustomerInventoryPage({
     ];
   }
 
-  const equipment = facility
-    ? await prisma.equipment.findMany({
-        where: customerFacilityEquipmentWhere(organizationId, facility, extra),
-        include: { department: true },
-        orderBy: { controlNum: "asc" },
-        take: 500,
-      })
-    : [];
+  const where = customerFacilitiesEquipmentWhere(
+    organizationId,
+    selection.facilities,
+    extra
+  );
+  const total = await prisma.equipment.count({ where });
+  const page = clampPortalPage(parsePortalPage(searchParams.page), total);
+  const equipment = await prisma.equipment.findMany({
+    where,
+    include: { department: true, hospital: { select: { name: true } } },
+    orderBy: { controlNum: "asc" },
+    skip: (page - 1) * PORTAL_PAGE_SIZE,
+    take: PORTAL_PAGE_SIZE,
+  });
+
+  const listHref = (nextPage: number) =>
+    withPortalQuery("/portal/inventory", {
+      q,
+      status: statusFilter,
+      facility: selection.refused ? undefined : selection.filterId,
+      page: nextPage,
+    });
 
   return (
     <div>
       <PageHeader
         title="Inventory"
-        subtitle={`Facility: ${facility?.name || "your facility"} · view by Control #`}
+        subtitle={`${scopeLabel} · view by Control #`}
       />
-      <form className="card mb-5 flex flex-wrap items-end gap-3 !p-4">
+      {selection.refused ? (
+        <div
+          role="alert"
+          className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          That facility is not on your account.
+        </div>
+      ) : null}
+      <form method="get" className="card mb-5 flex flex-wrap items-end gap-3 !p-4">
         <div className="min-w-[200px] flex-1">
           <label className="label" htmlFor="q">
             Look-up
@@ -67,6 +96,24 @@ export default async function CustomerInventoryPage({
               defaultValue={q}
             />
           </div>
+        </div>
+        <div className="w-full sm:w-56">
+          <label className="label" htmlFor="facility">
+            Facility
+          </label>
+          <select
+            className="input"
+            id="facility"
+            name="facility"
+            defaultValue={selection.refused ? "ALL" : selection.filterId}
+          >
+            <option value="ALL">All my facilities</option>
+            {facilities.map((facility) => (
+              <option key={facility.id} value={facility.id}>
+                {facility.name} ({facility.hospId})
+              </option>
+            ))}
+          </select>
         </div>
         <div className="w-full sm:w-44">
           <label className="label" htmlFor="status">
@@ -90,7 +137,7 @@ export default async function CustomerInventoryPage({
       {equipment.length === 0 ? (
         <EmptyState
           title="No equipment found"
-          message="No inventory is linked to your facility yet."
+          message="No inventory is linked to this facility view."
         />
       ) : (
         <div className="table-wrap">
@@ -98,6 +145,7 @@ export default async function CustomerInventoryPage({
             <thead>
               <tr>
                 <th>Control #</th>
+                <th>Facility</th>
                 <th>Description</th>
                 <th>Manufacturer</th>
                 <th>Model</th>
@@ -118,6 +166,9 @@ export default async function CustomerInventoryPage({
                     >
                       {e.controlNum}
                     </Link>
+                  </td>
+                  <td className="max-w-[180px] truncate">
+                    {equipmentFacilityLabel(e, facilities)}
                   </td>
                   <td className="max-w-[220px] truncate">
                     {e.description || "—"}
@@ -145,9 +196,8 @@ export default async function CustomerInventoryPage({
           </table>
         </div>
       )}
-      <p className="mt-3 text-xs text-slate-400">
-        Showing {equipment.length} record(s) (max 500) · read-only
-      </p>
+      <PortalPager page={page} total={total} hrefFor={listHref} />
+      <p className="mt-1 text-xs text-slate-400">Read-only</p>
     </div>
   );
 }

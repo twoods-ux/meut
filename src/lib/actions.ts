@@ -16,9 +16,14 @@ import {
   requireWritableStaffSession,
   requireWritableCustomerSession,
   slugifyOrgName,
-  resolveCustomerFacility,
-  customerFacilityEquipmentWhere,
+  resolveCustomerFacilities,
 } from "./tenant";
+import {
+  customerFacilitiesEquipmentWhere,
+  facilityIdsFromFormData,
+  facilityLinksForRole,
+  uniqueFacilityIds,
+} from "./customer-facilities";
 import { claimCheckoutSessionForOrg } from "./billing-sync";
 import { headers } from "next/headers";
 import {
@@ -277,6 +282,51 @@ function redirectTechnicians(opts: {
 
 const MIN_STAFF_PASSWORD_LENGTH = 10;
 
+async function orderedHospitalsInOrg(organizationId: string, ids: string[]) {
+  const unique = uniqueFacilityIds(ids);
+  if (unique.length === 0) {
+    return { ok: false as const, error: "Select at least one facility" };
+  }
+  const hospitals = await prisma.hospital.findMany({
+    where: { organizationId, id: { in: unique } },
+    select: { id: true, name: true, hospId: true },
+    orderBy: { name: "asc" },
+  });
+  if (hospitals.length !== unique.length) {
+    return {
+      ok: false as const,
+      error: "One or more facilities were not found in your organization",
+    };
+  }
+  return { ok: true as const, hospitals };
+}
+
+/** Replace a user's facility links. Staff roles clear them. hospitalId is the fallback. */
+async function syncUserFacilityLinks(
+  tx: Prisma.TransactionClient,
+  opts: {
+    userId: string;
+    organizationId: string;
+    role: string;
+    facilityIds: string[];
+  }
+): Promise<string | null> {
+  const plan = facilityLinksForRole(opts.role, opts.facilityIds);
+  await tx.userFacility.deleteMany({
+    where: { userId: opts.userId, organizationId: opts.organizationId },
+  });
+  if (plan.facilityIds.length > 0) {
+    await tx.userFacility.createMany({
+      data: plan.facilityIds.map((hospitalId) => ({
+        organizationId: opts.organizationId,
+        userId: opts.userId,
+        hospitalId,
+      })),
+    });
+  }
+  return plan.hospitalId;
+}
+
 export async function createTechnician(formData: FormData) {
   const { organizationId, role: actorRole } = await requireWritableStaffSession();
   if (actorRole !== "SUPERVISOR") {
@@ -313,7 +363,7 @@ export async function createTechnician(formData: FormData) {
 }
 
 /**
- * Supervisor creates a customer portal user linked to one hospital.
+ * Supervisor creates a customer portal user linked to one or more hospitals.
  * Returns a result instead of throwing so production does not show Application error.
  */
 export async function createCustomerUser(
@@ -340,7 +390,7 @@ export async function createCustomerUser(
     const username = String(formData.get("username") || "").trim().toLowerCase();
     const name = String(formData.get("name") || "").trim();
     const password = String(formData.get("password") || "");
-    const hospitalId = String(formData.get("hospitalId") || "").trim();
+    const requestedFacilityIds = facilityIdsFromFormData(formData);
     if (!username || !name) {
       return { ok: false, error: "Username and name are required" };
     }
@@ -357,16 +407,12 @@ export async function createCustomerUser(
         error: `Password must be at least ${MIN_STAFF_PASSWORD_LENGTH} characters`,
       };
     }
-    if (!hospitalId) {
-      return { ok: false, error: "Select a facility for this customer user" };
+    if (requestedFacilityIds.length === 0) {
+      return { ok: false, error: "Select at least one facility for this customer user" };
     }
 
-    const hospital = await prisma.hospital.findFirst({
-      where: { id: hospitalId, organizationId },
-    });
-    if (!hospital) {
-      return { ok: false, error: "Hospital not found in your organization" };
-    }
+    const hospitals = await orderedHospitalsInOrg(organizationId, requestedFacilityIds);
+    if (!hospitals.ok) return hospitals;
 
     const existing = await prisma.user.findUnique({ where: { username } });
     if (existing) {
@@ -379,20 +425,30 @@ export async function createCustomerUser(
       return { ok: false, error: "Enter a valid email address or leave it blank" };
     }
 
-    await prisma.user.create({
-      data: {
+    const facilityIds = hospitals.hospitals.map((hospital) => hospital.id);
+    const passwordHash = await bcrypt.hash(password, 10);
+    await prisma.$transaction(async (tx) => {
+      const created = await tx.user.create({
+        data: {
+          organizationId,
+          username,
+          name,
+          passwordHash,
+          role: "CUSTOMER",
+          hospitalId: facilityIds[0],
+          jobTitle:
+            String(formData.get("jobTitle") || "Facility Contact").trim() ||
+            "Facility Contact",
+          email,
+          phone: String(formData.get("phone") || "").trim() || null,
+        },
+      });
+      await syncUserFacilityLinks(tx, {
+        userId: created.id,
         organizationId,
-        username,
-        name,
-        passwordHash: await bcrypt.hash(password, 10),
         role: "CUSTOMER",
-        hospitalId: hospital.id,
-        jobTitle:
-          String(formData.get("jobTitle") || "Facility Contact").trim() ||
-          "Facility Contact",
-        email,
-        phone: String(formData.get("phone") || "").trim() || null,
-      },
+        facilityIds,
+      });
     });
     revalidatePath("/technicians");
     return { ok: true };
@@ -421,6 +477,54 @@ export async function createCustomerUserAction(formData: FormData) {
     redirectTechnicians({ error: result.error });
   }
   redirectTechnicians({ created: "customer" });
+}
+
+/** Supervisor replaces the facilities assigned to one customer portal user. */
+export async function updateCustomerFacilitiesAction(formData: FormData) {
+  const { organizationId, role: actorRole } = await requireWritableStaffSession();
+
+  async function apply(): Promise<{ error?: string; updated?: string }> {
+    if (actorRole !== "SUPERVISOR") {
+      return { error: "Only supervisors can edit customer facilities" };
+    }
+    const id = String(formData.get("id") || "");
+    const target = await prisma.user.findFirst({
+      where: { id, organizationId },
+    });
+    if (!target) return { error: "User not found in your organization" };
+    if (target.role !== "CUSTOMER") {
+      return { error: "Facility assignments apply to customer portal users" };
+    }
+    const requested = facilityIdsFromFormData(formData);
+    const hospitals = await orderedHospitalsInOrg(organizationId, requested);
+    if (!hospitals.ok) {
+      return {
+        error:
+          hospitals.error === "Select at least one facility"
+            ? "Select at least one facility for this customer user"
+            : hospitals.error,
+      };
+    }
+    const facilityIds = hospitals.hospitals.map((hospital) => hospital.id);
+    await prisma.$transaction(async (tx) => {
+      const hospitalId = await syncUserFacilityLinks(tx, {
+        userId: target.id,
+        organizationId,
+        role: "CUSTOMER",
+        facilityIds,
+      });
+      await tx.user.update({
+        where: { id: target.id },
+        data: { hospitalId },
+      });
+    });
+    revalidatePath("/technicians");
+    return { updated: target.username };
+  }
+
+  const result = await apply();
+  if (result.error) redirectTechnicians({ error: result.error });
+  redirectTechnicians({ updated: result.updated });
 }
 
 /**
@@ -492,25 +596,36 @@ export async function updateTechnician(id: string, formData: FormData) {
   }
   const existing = await prisma.user.findFirst({
     where: { id, organizationId },
+    include: { facilities: { select: { hospitalId: true } } },
   });
   if (!existing) throw new Error("User not found");
   const willBeActive =
     formData.get("active") === "on" || formData.get("active") === "true";
   await assertCanActivateUser(id, willBeActive, organizationId);
   let role = String(formData.get("role") || existing.role) as string;
-  let hospitalId: string | null = existing.hospitalId;
+  let nextFacilityIds: string[] = [];
   if (role === "CUSTOMER") {
-    const hid = String(formData.get("hospitalId") || existing.hospitalId || "").trim();
-    if (!hid) throw new Error("Customer users must be linked to a facility");
-    const hospital = await prisma.hospital.findFirst({
-      where: { id: hid, organizationId },
-    });
-    if (!hospital) throw new Error("Hospital not found");
-    hospitalId = hospital.id;
-  } else {
-    if (role !== "SUPERVISOR" && role !== "TECH") role = "TECH";
-    hospitalId = null;
+    const submitted = facilityIdsFromFormData(formData);
+    const currentIds =
+      existing.facilities.length > 0
+        ? existing.facilities.map((link) => link.hospitalId)
+        : existing.hospitalId
+          ? [existing.hospitalId]
+          : [];
+    const requested = submitted.length > 0 ? submitted : currentIds;
+    const hospitals = await orderedHospitalsInOrg(organizationId, requested);
+    if (!hospitals.ok) {
+      throw new Error(
+        requested.length === 0
+          ? "Customer users must be linked to a facility"
+          : hospitals.error
+      );
+    }
+    nextFacilityIds = hospitals.hospitals.map((hospital) => hospital.id);
+  } else if (role !== "SUPERVISOR" && role !== "TECH") {
+    role = "TECH";
   }
+  const hospitalId = facilityLinksForRole(role, nextFacilityIds).hospitalId;
   const data: Record<string, unknown> = {
     name: String(formData.get("name") || "").trim(),
     techId: role === "CUSTOMER" ? null : String(formData.get("techId") || "") || null,
@@ -522,7 +637,15 @@ export async function updateTechnician(id: string, formData: FormData) {
   };
   const password = String(formData.get("password") || "");
   if (password) data.passwordHash = await bcrypt.hash(password, 10);
-  await prisma.user.update({ where: { id }, data });
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({ where: { id }, data });
+    await syncUserFacilityLinks(tx, {
+      userId: id,
+      organizationId,
+      role,
+      facilityIds: nextFacilityIds,
+    });
+  });
   revalidatePath("/technicians");
 }
 
@@ -599,7 +722,7 @@ export async function openCmWorkOrder(formData: FormData) {
   return { id: wo.id, woNumber: wo.woNumber, controlNum: eq.controlNum };
 }
 
-/** Customer portal: open a CM work order for equipment at their facility only. */
+/** Customer portal: open a CM work order for equipment at an assigned facility. */
 export async function createCustomerCmWorkOrder(
   formData: FormData
 ): Promise<
@@ -607,14 +730,15 @@ export async function createCustomerCmWorkOrder(
   | { ok: false; error: string }
 > {
   try {
-    const { organizationId, userId, hospitalId } = await requireWritableCustomerSession();
+    const { organizationId, userId, facilityIds } =
+      await requireWritableCustomerSession();
     const equipmentId = String(formData.get("equipmentId") || "").trim();
     if (!equipmentId) {
       return { ok: false, error: "Select a Control # for this CM request" };
     }
 
-    const facility = await resolveCustomerFacility(organizationId, hospitalId);
-    if (!facility) {
+    const facilities = await resolveCustomerFacilities(organizationId, facilityIds);
+    if (facilities.length === 0) {
       return {
         ok: false,
         error: "Your account is not linked to a valid facility",
@@ -622,7 +746,7 @@ export async function createCustomerCmWorkOrder(
     }
 
     const eq = await prisma.equipment.findFirst({
-      where: customerFacilityEquipmentWhere(organizationId, facility, {
+      where: customerFacilitiesEquipmentWhere(organizationId, facilities, {
         id: equipmentId,
       }),
     });
@@ -630,7 +754,7 @@ export async function createCustomerCmWorkOrder(
       return {
         ok: false,
         error:
-          "That Control # was not found at your facility. Pick equipment from the list.",
+          "That Control # was not found at one of your facilities. Pick equipment from the list.",
       };
     }
 
@@ -689,10 +813,12 @@ export async function createCustomerCmWorkOrder(
 function redirectCustomerNewCm(opts: {
   error?: string;
   equipmentId?: string;
+  facilityId?: string;
 }) {
   const params = new URLSearchParams();
   if (opts.error) params.set("error", opts.error.slice(0, 300));
   if (opts.equipmentId) params.set("equipmentId", opts.equipmentId);
+  if (opts.facilityId) params.set("facility", opts.facilityId);
   const q = params.toString();
   redirect(q ? `/portal/work-orders/new?${q}` : "/portal/work-orders/new");
 }
@@ -700,11 +826,13 @@ function redirectCustomerNewCm(opts: {
 /** Form action for portal Request CM (friendly redirect UX, no bare throws). */
 export async function createCustomerCmWorkOrderAction(formData: FormData) {
   const equipmentId = String(formData.get("equipmentId") || "").trim();
+  const facilityId = String(formData.get("facilityId") || "").trim();
   const result = await createCustomerCmWorkOrder(formData);
   if (!result.ok) {
     redirectCustomerNewCm({
       error: result.error,
       equipmentId: equipmentId || undefined,
+      facilityId: facilityId || undefined,
     });
   } else {
     redirect(

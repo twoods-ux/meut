@@ -1,33 +1,37 @@
 import Link from "next/link";
 import { prisma } from "@/lib/prisma";
 import { PageHeader, StatusBadge, EmptyState } from "@/components/ui";
+import { PortalPager } from "@/components/portal-pager";
 import { formatDate } from "@/lib/utils";
+import { loadCustomerPortal } from "@/lib/tenant";
 import {
-  requireCustomerSession,
-  resolveCustomerFacility,
-  customerFacilityEquipmentWhere,
-} from "@/lib/tenant";
+  PORTAL_PAGE_SIZE,
+  clampPortalPage,
+  customerFacilitiesEquipmentWhere,
+  equipmentFacilityLabel,
+  parsePortalPage,
+  portalFilterLabel,
+  selectPortalFacilities,
+  withPortalQuery,
+} from "@/lib/customer-facilities";
+import { Prisma } from "@prisma/client";
 
 export const dynamic = "force-dynamic";
 
 export default async function CustomerWorkOrdersPage({
   searchParams,
 }: {
-  searchParams: { status?: string; type?: string };
+  searchParams: { status?: string; type?: string; facility?: string; page?: string };
 }) {
-  const { organizationId, hospitalId } = await requireCustomerSession();
+  const { organizationId, facilities } = await loadCustomerPortal();
   const status = searchParams.status || "OPEN";
   const typeFilter = searchParams.type || "ALL";
+  const selection = selectPortalFacilities(facilities, searchParams.facility);
+  const scopeLabel = portalFilterLabel(facilities, selection);
 
-  const facility = await resolveCustomerFacility(organizationId, hospitalId);
-
-  const where: Record<string, unknown> = {
+  const where: Prisma.WorkOrderWhereInput = {
     organizationId,
-    ...(facility
-      ? {
-          equipment: customerFacilityEquipmentWhere(organizationId, facility),
-        }
-      : { equipment: { hospitalId } }),
+    equipment: customerFacilitiesEquipmentWhere(organizationId, selection.facilities),
   };
   if (typeFilter === "CM" || typeFilter === "PM") {
     where.type = typeFilter;
@@ -35,12 +39,20 @@ export default async function CustomerWorkOrdersPage({
   if (status === "OPEN") where.status = "OPEN";
   else if (status === "CLOSED") where.status = "CLOSED";
 
+  const total = await prisma.workOrder.count({ where });
+  const page = clampPortalPage(parsePortalPage(searchParams.page), total);
   const wos = await prisma.workOrder.findMany({
     where,
-    include: { equipment: true, assignedTech: true },
+    include: {
+      equipment: { include: { hospital: { select: { name: true } } } },
+      assignedTech: true,
+    },
     orderBy: { dateOpened: "desc" },
-    take: 300,
+    skip: (page - 1) * PORTAL_PAGE_SIZE,
+    take: PORTAL_PAGE_SIZE,
   });
+
+  const facilityParam = selection.refused ? undefined : selection.filterId;
 
   function chip(href: string, label: string, active: boolean) {
     return (
@@ -53,15 +65,19 @@ export default async function CustomerWorkOrdersPage({
     );
   }
 
-  const base = "/portal/work-orders";
-  const typeQ = typeFilter !== "ALL" ? `&type=${typeFilter}` : "";
-  const statusQ = status !== "OPEN" ? `status=${status}` : "status=OPEN";
+  const hrefFor = (next: { status?: string; type?: string; page?: number }) =>
+    withPortalQuery("/portal/work-orders", {
+      status: next.status ?? status,
+      type: next.type ?? typeFilter,
+      facility: facilityParam,
+      page: next.page,
+    });
 
   return (
     <div>
       <PageHeader
         title="Work orders"
-        subtitle={`Facility: ${facility?.name || "your facility"}`}
+        subtitle={scopeLabel}
         actions={
           <Link href="/portal/work-orders/new" className="btn-primary">
             Request CM
@@ -69,22 +85,55 @@ export default async function CustomerWorkOrdersPage({
         }
       />
 
+      {selection.refused ? (
+        <div
+          role="alert"
+          className="mb-4 rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900"
+        >
+          That facility is not on your account.
+        </div>
+      ) : null}
+
+      <form method="get" className="card mb-4 flex flex-wrap items-end gap-3 !p-4">
+        <div className="w-full sm:w-64">
+          <label className="label" htmlFor="facility">
+            Facility
+          </label>
+          <select
+            className="input"
+            id="facility"
+            name="facility"
+            defaultValue={selection.refused ? "ALL" : selection.filterId}
+          >
+            <option value="ALL">All my facilities</option>
+            {facilities.map((facility) => (
+              <option key={facility.id} value={facility.id}>
+                {facility.name} ({facility.hospId})
+              </option>
+            ))}
+          </select>
+        </div>
+        <input type="hidden" name="status" value={status} />
+        {typeFilter !== "ALL" ? (
+          <input type="hidden" name="type" value={typeFilter} />
+        ) : null}
+        <button type="submit" className="btn-secondary">
+          Apply
+        </button>
+      </form>
+
       <div className="mb-4 flex flex-wrap gap-2">
-        {chip(`${base}?status=OPEN${typeQ}`, "Open", status === "OPEN")}
-        {chip(`${base}?status=CLOSED${typeQ}`, "Closed", status === "CLOSED")}
-        {chip(`${base}?status=ALL${typeQ}`, "All", status === "ALL")}
+        {chip(hrefFor({ status: "OPEN", page: 1 }), "Open", status === "OPEN")}
+        {chip(hrefFor({ status: "CLOSED", page: 1 }), "Closed", status === "CLOSED")}
+        {chip(hrefFor({ status: "ALL", page: 1 }), "All", status === "ALL")}
         <span className="mx-1 hidden h-8 w-px bg-slate-200 sm:inline-block" />
-        {chip(
-          `${base}?${statusQ}&type=ALL`,
-          "CM + PM",
-          typeFilter === "ALL"
-        )}
-        {chip(`${base}?${statusQ}&type=CM`, "CM only", typeFilter === "CM")}
-        {chip(`${base}?${statusQ}&type=PM`, "PM only", typeFilter === "PM")}
+        {chip(hrefFor({ type: "ALL", page: 1 }), "CM + PM", typeFilter === "ALL")}
+        {chip(hrefFor({ type: "CM", page: 1 }), "CM only", typeFilter === "CM")}
+        {chip(hrefFor({ type: "PM", page: 1 }), "PM only", typeFilter === "PM")}
       </div>
 
       {wos.length === 0 ? (
-        <EmptyState message="No work orders for your facility in this view." />
+        <EmptyState message="No work orders for this facility view." />
       ) : (
         <div className="table-wrap">
           <table className="data-table">
@@ -92,6 +141,7 @@ export default async function CustomerWorkOrdersPage({
               <tr>
                 <th>WO</th>
                 <th>Type</th>
+                <th>Facility</th>
                 <th>Control #</th>
                 <th>Priority</th>
                 <th>Status</th>
@@ -116,6 +166,9 @@ export default async function CustomerWorkOrdersPage({
                     <span className="badge bg-brand-50 text-brand-700 ring-1 ring-inset ring-brand-600/15">
                       {wo.type}
                     </span>
+                  </td>
+                  <td className="max-w-[180px] truncate">
+                    {equipmentFacilityLabel(wo.equipment, facilities)}
                   </td>
                   <td>
                     <Link
@@ -143,9 +196,11 @@ export default async function CustomerWorkOrdersPage({
           </table>
         </div>
       )}
-      <p className="mt-3 text-xs text-slate-400">
-        Showing {wos.length} work order(s)
-      </p>
+      <PortalPager
+        page={page}
+        total={total}
+        hrefFor={(nextPage) => hrefFor({ page: nextPage })}
+      />
     </div>
   );
 }

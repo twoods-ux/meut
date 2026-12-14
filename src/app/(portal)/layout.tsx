@@ -1,6 +1,6 @@
 import { redirect } from "next/navigation";
-import { prisma } from "@/lib/prisma";
-import { requireCustomerSession } from "@/lib/tenant";
+import { loadCustomerPortal } from "@/lib/tenant";
+import { customerScopeLabel } from "@/lib/customer-facilities";
 import { CustomerSidebar } from "@/components/customer-sidebar";
 import { SiteFooter } from "@/components/site-footer";
 import { TrialBanner } from "@/components/trial-banner";
@@ -12,26 +12,18 @@ export default async function PortalLayout({
 }) {
   let session;
   try {
-    session = await requireCustomerSession();
+    session = await loadCustomerPortal();
   } catch {
     redirect("/login");
   }
+  if (session.facilities.length === 0) redirect("/login");
 
-  const hospital = await prisma.hospital.findFirst({
-    where: {
-      id: session.hospitalId,
-      organizationId: session.organizationId,
-    },
-  });
-  if (!hospital) redirect("/login");
+  const scopeLabel = customerScopeLabel(session.facilities);
 
   return (
     <div className="flex min-h-screen bg-[var(--background)] print:block print:bg-white">
       <div className="shrink-0 print:hidden">
-        <CustomerSidebar
-          userName={session.name}
-          facilityName={hospital.name}
-        />
+        <CustomerSidebar userName={session.name} facilityName={scopeLabel} />
       </div>
       <main className="flex min-w-0 flex-1 flex-col overflow-auto print:block print:overflow-visible">
         <div className="app-chrome-bar sticky top-0 z-10 border-b border-slate-200/80 bg-white/80 px-4 py-3 backdrop-blur-md sm:px-6 lg:px-8 print:hidden">
@@ -40,7 +32,7 @@ export default async function PortalLayout({
               Customer Portal
             </p>
             <p className="truncate text-sm font-medium text-slate-600">
-              {hospital.name}
+              {scopeLabel}
             </p>
           </div>
         </div>

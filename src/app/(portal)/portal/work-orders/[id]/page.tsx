@@ -3,11 +3,11 @@ import { notFound } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { PageHeader, StatusBadge } from "@/components/ui";
 import { formatDateTime } from "@/lib/utils";
+import { loadCustomerPortal } from "@/lib/tenant";
 import {
-  requireCustomerSession,
-  resolveCustomerFacility,
-  customerFacilityEquipmentWhere,
-} from "@/lib/tenant";
+  customerFacilitiesEquipmentWhere,
+  equipmentFacilityLabel,
+} from "@/lib/customer-facilities";
 import { resolveRouteParams } from "@/lib/route-params";
 import { PmChecklistEditor } from "@/components/pm-checklist";
 import { loadMatchTemplates } from "@/lib/pm-procedure-store";
@@ -26,14 +26,13 @@ export default async function CustomerWorkOrderDetailPage({
   const justCreated = searchParams?.created === "1";
   const createdControl =
     searchParams?.controlNum?.trim() || "";
-  const { organizationId, hospitalId } = await requireCustomerSession();
-  const facility = await resolveCustomerFacility(organizationId, hospitalId);
-  if (!facility) notFound();
+  const { organizationId, facilities } = await loadCustomerPortal();
+  if (facilities.length === 0) notFound();
   const wo = await prisma.workOrder.findFirst({
     where: {
       id: routeId,
       organizationId,
-      equipment: customerFacilityEquipmentWhere(organizationId, facility),
+      equipment: customerFacilitiesEquipmentWhere(organizationId, facilities),
     },
     include: {
       equipment: { include: { hospital: true, department: true } },
@@ -77,7 +76,7 @@ export default async function CustomerWorkOrderDetailPage({
       ) : null}
       <PageHeader
         title={`${wo.type} Work Order #${wo.woNumber}`}
-        subtitle={`Control # ${wo.equipment.controlNum} · ${wo.equipment.hospital?.name || facility.name}${wo.equipment.description || wo.equipment.model ? ` — ${wo.equipment.description || wo.equipment.model}` : ""}`}
+        subtitle={`Control # ${wo.equipment.controlNum} · ${equipmentFacilityLabel(wo.equipment, facilities)}${wo.equipment.description || wo.equipment.model ? ` — ${wo.equipment.description || wo.equipment.model}` : ""}`}
         actions={
           <Link href="/portal/work-orders" className="btn-secondary">
             Back to work orders
@@ -112,7 +111,7 @@ export default async function CustomerWorkOrderDetailPage({
           </p>
           <p>
             <span className="text-slate-500">Hospital:</span>{" "}
-            {wo.equipment.hospital?.name || "—"}
+            {equipmentFacilityLabel(wo.equipment, facilities)}
           </p>
           <p>
             <span className="text-slate-500">Department:</span>{" "}

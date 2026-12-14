@@ -3,8 +3,11 @@ import { PageHeader, StatusBadge } from "@/components/ui";
 import {
   createTechnician,
   createCustomerUserAction,
+  updateCustomerFacilitiesAction,
   updateUserAccessAction,
 } from "@/lib/actions";
+import { FacilityCheckboxList } from "@/components/facility-checkbox-list";
+import { formatFacilityList } from "@/lib/customer-facilities";
 import { getLicenseState } from "@/lib/license-server";
 import { SEAT_UPGRADE_MESSAGE } from "@/lib/license";
 import Link from "next/link";
@@ -23,7 +26,14 @@ export default async function TechniciansPage({
   const [users, hospitals, license] = await Promise.all([
     prisma.user.findMany({
       where: { organizationId },
-      include: { hospital: true },
+      include: {
+        hospital: true,
+        facilities: {
+          include: {
+            hospital: { select: { id: true, name: true, hospId: true } },
+          },
+        },
+      },
       orderBy: { name: "asc" },
     }),
     prisma.hospital.findMany({
@@ -161,10 +171,9 @@ export default async function TechniciansPage({
       <form action={createCustomerUserAction} className="card mb-8 space-y-3">
         <h2 className="font-semibold">Add Customer Portal User</h2>
         <p className="text-sm text-slate-500">
-          Creates a portal login for a facility contact. They can view inventory
-          and work orders for the selected hospital, request CM work orders, and
-          view completed CM/PM reports. Counts toward seat limit. Supervisors
-          only.
+          Creates a portal login for a facility contact. They can view inventory,
+          work orders, and completed reports for every facility you check, and
+          request CM work orders. Counts toward seat limit. Supervisors only.
         </p>
         {!license.canAddUser && (
           <div className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-sm text-amber-900">
@@ -195,18 +204,15 @@ export default async function TechniciansPage({
             <label className="label">Full Name *</label>
             <input className="input" name="name" required />
           </div>
-          <div>
-            <label className="label">Facility *</label>
-            <select className="input" name="hospitalId" required defaultValue="">
-              <option value="" disabled>
-                Select hospital…
-              </option>
-              {hospitals.map((h) => (
-                <option key={h.id} value={h.id}>
-                  {h.name} ({h.hospId})
-                </option>
-              ))}
-            </select>
+          <div className="md:col-span-3">
+            <p className="label">Facilities *</p>
+            <FacilityCheckboxList
+              hospitals={hospitals.map((hospital) => ({
+                id: hospital.id,
+                name: hospital.name,
+                hospId: hospital.hospId,
+              }))}
+            />
           </div>
           <div>
             <label className="label">Password *</label>
@@ -253,7 +259,7 @@ export default async function TechniciansPage({
               <th>Username</th>
               <th>TechID</th>
               <th>Role</th>
-              <th>Facility</th>
+              <th>Facilities</th>
               <th>Title</th>
               <th>Active</th>
               {isSupervisor ? <th>Access</th> : null}
@@ -269,9 +275,19 @@ export default async function TechniciansPage({
                   <StatusBadge status={u.role} />
                 </td>
                 <td>
-                  {u.role === "CUSTOMER"
-                    ? u.hospital?.name || "—"
-                    : "—"}
+                  {u.role === "CUSTOMER" ? (
+                    <CustomerFacilitiesCell
+                      user={u}
+                      hospitals={hospitals.map((hospital) => ({
+                        id: hospital.id,
+                        name: hospital.name,
+                        hospId: hospital.hospId,
+                      }))}
+                      canEdit={isSupervisor}
+                    />
+                  ) : (
+                    "—"
+                  )}
                 </td>
                 <td>{u.jobTitle || "—"}</td>
                 <td>{u.active ? "Yes" : "No"}</td>
@@ -313,6 +329,60 @@ export default async function TechniciansPage({
           </tbody>
         </table>
       </div>
+    </div>
+  );
+}
+
+function customerFacilityNames(user: {
+  hospital: { name: string } | null;
+  facilities: { hospital: { name: string } | null }[];
+}): string[] {
+  const fromLinks = user.facilities
+    .map((link) => link.hospital?.name || "")
+    .filter(Boolean)
+    .sort((a, b) => a.localeCompare(b));
+  if (fromLinks.length > 0) return fromLinks;
+  return user.hospital?.name ? [user.hospital.name] : [];
+}
+
+function CustomerFacilitiesCell({
+  user,
+  hospitals,
+  canEdit,
+}: {
+  user: {
+    id: string;
+    hospitalId: string | null;
+    hospital: { name: string } | null;
+    facilities: { hospitalId: string; hospital: { name: string } | null }[];
+  };
+  hospitals: { id: string; name: string; hospId: string }[];
+  canEdit: boolean;
+}) {
+  const names = customerFacilityNames(user);
+  const selectedIds =
+    user.facilities.length > 0
+      ? user.facilities.map((link) => link.hospitalId)
+      : user.hospitalId
+        ? [user.hospitalId]
+        : [];
+  return (
+    <div className="min-w-[12rem]">
+      <span title={names.join(", ")}>{formatFacilityList(names)}</span>
+      {canEdit ? (
+        <details className="mt-1">
+          <summary className="cursor-pointer text-xs font-semibold text-brand-700">
+            Edit facilities
+          </summary>
+          <form action={updateCustomerFacilitiesAction} className="mt-2 space-y-2">
+            <input type="hidden" name="id" value={user.id} />
+            <FacilityCheckboxList hospitals={hospitals} selectedIds={selectedIds} />
+            <button type="submit" className="btn-secondary !py-1 text-xs">
+              Save facilities
+            </button>
+          </form>
+        </details>
+      ) : null}
     </div>
   );
 }

@@ -187,7 +187,7 @@ async function main() {
     },
   });
 
-  await prisma.user.create({
+  const portalUser = await prisma.user.create({
     data: {
       organizationId: demoOrg.id,
       username: "customer",
@@ -199,6 +199,13 @@ async function main() {
       hospitalId: hospital.id,
       jobTitle: "Facility Contact",
       email: "customer@demo-general.example",
+    },
+  });
+  await prisma.userFacility.create({
+    data: {
+      organizationId: demoOrg.id,
+      userId: portalUser.id,
+      hospitalId: hospital.id,
     },
   });
 

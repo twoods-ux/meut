@@ -493,6 +493,7 @@ function makeFakeDb(): BackupDb {
       }),
     },
     pmProcedureSeedDismissal: { findMany: scopedFind([]) },
+    userFacility: { findMany: scopedFind([]) },
     counter: {
       findUnique: async ({ where }: { where: { id: string } }) =>
         where.id === "wo:org-1" ? { id: "wo:org-1", value: 12 } : null,

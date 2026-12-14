@@ -99,6 +99,7 @@ export type BackupDb = {
   pmProcedureTemplate: { findMany: FindManyFn };
   pmProcedureStep: { findMany: FindManyFn };
   pmProcedureSeedDismissal: { findMany: FindManyFn };
+  userFacility: { findMany: FindManyFn };
   counter: {
     findUnique: (args: { where: { id: string } }) => Promise<{
       id: string;
@@ -263,6 +264,14 @@ export async function writeOrgBackupFiles(opts: {
   );
   await exportScoped(
     dir,
+    "user-facilities",
+    (args) => db.userFacility.findMany(args),
+    { organizationId },
+    tables,
+    files
+  );
+  await exportScoped(
+    dir,
     "facilities",
     (args) => db.hospital.findMany(args),
     { organizationId },
@@ -377,6 +386,7 @@ export async function writeOrgBackupFiles(opts: {
       "Every table is scoped to the signed-in user's organization.",
       "User password hashes and other secret fields are omitted.",
       "hospitals are exported as facilities.json / facilities.csv.",
+      "Customer facility assignments are exported as user-facilities.",
       ...notes,
     ],
   };
