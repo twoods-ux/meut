@@ -3,6 +3,7 @@ import { getServerSession } from "next-auth";
 import { authOptions } from "@/lib/auth";
 import { prisma } from "@/lib/prisma";
 import { getAppUrl, getStripe } from "@/lib/stripe";
+import { mayManageBilling } from "@/lib/staff-permissions";
 
 export const dynamic = "force-dynamic";
 
@@ -13,7 +14,12 @@ export async function POST() {
     if (!session?.user?.id) {
       return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
     }
-    if (session.user.role !== "SUPERVISOR") {
+    if (
+      !mayManageBilling({
+        role: session.user.role,
+        canAddPortalUsers: session.user.canAddPortalUsers,
+      })
+    ) {
       return NextResponse.json(
         { error: "Only supervisors can manage billing" },
         { status: 403 }

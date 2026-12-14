@@ -38,6 +38,7 @@ export const USER_BACKUP_SELECT = {
   initials: true,
   securityLevel: true,
   active: true,
+  canAddPortalUsers: true,
   printPrefs: true,
   phone: true,
   email: true,

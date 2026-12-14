@@ -76,6 +76,8 @@ model User {
   initials       String? // TechInitials
   securityLevel  Int? // SecurityLevel
   active         Boolean  @default(true)
+  /// When true, a TECH or CREATOR may add customer portal users. No other supervisor power.
+  canAddPortalUsers Boolean @default(false)
   /// Per-user UI prefs (e.g. equipment print columns) — JSON object
   printPrefs     Json?
   phone          String?
